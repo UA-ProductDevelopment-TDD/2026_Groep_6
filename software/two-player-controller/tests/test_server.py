@@ -119,6 +119,7 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         return await self.latest_status(ws)
 
     async def test_bite_alone_does_nothing(self):
+        self.game.camouflaged = True
         front = await self.join("front")
         await self.join("back")
         status = await self.bite(front)
@@ -129,6 +130,7 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_bite_together_sweeps_the_head(self):
         quick = [(0, 0.0), (-120, 0.1), (120, 0.2), (0, 0.3)]
+        self.game.camouflaged = True
         with mock.patch.object(server, "HEAD_SPIN", quick), mock.patch.object(server, "BITE_COOLDOWN_S", 0.1):
             front, back = await self.join("front"), await self.join("back")
             await self.bite(front)
@@ -144,40 +146,119 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.game.command().split()[1:3], [str(server.HEAD_JOINT), "0"])
 
     async def test_partner_tapping_shortly_after_also_counts(self):
+        self.game.camouflaged = True
         front, back = await self.join("front"), await self.join("back")
         await self.bite(front)
         await self.bite(front, pressed=False)  # a quick tap...
         await self.bite(back)                  # ...and the partner taps right after
         self.assertTrue(self.game.spinning)
 
-    async def test_colour_goes_to_the_robot_as_v_command(self):
-        diag1, diag2 = await self.join("diag1"), await self.join("diag2")
-        await diag1.send_str(json.dumps({"type": "colour", "rgb": [255, 110.4, 300]}))
-        status = await self.latest_status(diag1)
-        self.assertEqual(status["colour"], [255, 110, 255])  # rounded and kept within 0-255
-        self.assertEqual(self.game.pending, ["v 255 110 255"])
-        # a newer colour replaces one that wasn't sent yet, so the robot never lags behind
-        await diag2.send_str(json.dumps({"type": "colour", "rgb": [0, 0, 255]}))
-        await self.latest_status(diag2)
-        self.assertEqual(self.game.pending, ["v 0 0 255"])
-        await diag2.send_str(json.dumps({"type": "colour", "rgb": None}))
-        status = await self.latest_status(diag2)
-        self.assertIsNone(status["colour"])
-        self.assertEqual(self.game.pending, ["v off"])
+    # ---------------- camera colour and camouflage ----------------
+    async def camera(self, rgb):
+        response = await self.client.post("/api/colour", json={"rgb": rgb})
+        self.assertEqual(response.status, 200)
+        return await response.json()
 
-    async def test_colour_needs_a_role(self):
+    async def test_bite_is_locked_until_camouflaged(self):
+        front, back = await self.join("front"), await self.join("back")
+        await self.bite(front)
+        status = await self.bite(back)
+        self.assertFalse(self.game.spinning)  # both pressed, but no colour from the camera yet
+        self.assertEqual(status["camouflage"], {"done": False, "busy": False, "needed": True})
+
+    async def test_camera_colour_camouflages_after_holding_still(self):
+        with mock.patch.object(server, "CAMOUFLAGE_S", 0.2):
+            front = await self.join("front")
+            reply = await self.camera([255, 110.4, 300])
+            self.assertEqual(reply["seen"], [255, 110, 255])  # rounded and kept within 0-255
+            self.assertFalse(reply["camouflaged"])
+            self.assertIsNone(self.game.colour)                # not long enough yet: LEDs unchanged
+            self.assertEqual(self.game.pending, [])
+            await self.camera([250, 115, 250])                 # about the same colour: keeps counting
+            await asyncio.sleep(0.3)
+            self.assertTrue(self.game.camouflaged)
+            self.assertEqual(self.game.colour, [255, 110, 255])
+            self.assertEqual(self.game.pending, ["v 255 110 255"])
+            status = await self.latest_status(front)           # the timer told the phones by itself
+            self.assertEqual(status["colour"], [255, 110, 255])
+            self.assertTrue(status["camouflage"]["done"])
+
+    async def test_new_colour_starts_over(self):
+        with mock.patch.object(server, "CAMOUFLAGE_S", 0.2):
+            await self.camera([255, 0, 0])
+            await asyncio.sleep(0.3)
+            self.assertTrue(self.game.camouflaged)
+            await self.camera([0, 0, 255])                     # the chameleon walked onto blue
+            self.assertFalse(self.game.camouflaged)            # BITE locked again...
+            self.assertEqual(self.game.colour, [255, 0, 0])    # ...the LEDs stay red for now
+            await asyncio.sleep(0.1)
+            await self.camera([0, 255, 0])                     # changed again before the second was over
+            await asyncio.sleep(0.15)
+            self.assertFalse(self.game.camouflaged)
+            await asyncio.sleep(0.15)
+            self.assertTrue(self.game.camouflaged)
+            self.assertEqual(self.game.pending, ["v 0 255 0"])  # only the newest colour goes to the robot
+
+    async def test_camera_sees_no_colour(self):
+        with mock.patch.object(server, "CAMOUFLAGE_S", 0.1):
+            await self.camera([255, 0, 0])
+            await asyncio.sleep(0.2)
+            reply = await self.camera(None)
+            self.assertFalse(reply["camouflaged"])
+            self.assertIsNone(self.game.colour)
+            self.assertEqual(self.game.pending, ["v off"])
+
+    async def test_camera_rejects_wrong_input(self):
+        for body in ({"rgb": [1, 2]}, {"rgb": "red"}, {"rgb": ["a", 0, 0]}, ["no", "dict"]):
+            with self.subTest(body=body):
+                response = await self.client.post("/api/colour", json=body)
+                self.assertEqual(response.status, 400)
+        response = await self.client.post("/api/colour", data="not json")
+        self.assertEqual(response.status, 400)
+        self.assertIsNone(self.game.seen)
+
+    async def test_test_buttons_are_off_by_default(self):
+        diag1 = await self.join("diag1")
+        await diag1.send_str(json.dumps({"type": "colour", "rgb": [255, 0, 0]}))
+        status = await self.latest_status(diag1)
+        self.assertEqual(status["palette"], [])  # the phones hide the buttons
+        self.assertIsNone(self.game.seen)        # and the server ignores them
+
+    async def test_test_buttons_act_like_the_camera(self):
+        self.game.colour_buttons = True
+        with mock.patch.object(server, "CAMOUFLAGE_S", 0.1):
+            diag1 = await self.join("diag1")
+            await diag1.send_str(json.dumps({"type": "colour", "rgb": [0, 0, 255]}))
+            status = await self.latest_status(diag1)
+            self.assertEqual(status["palette"], server.CHAMELEON_COLOURS)
+            self.assertTrue(status["camouflage"]["busy"])
+            await asyncio.sleep(0.2)
+            self.assertTrue(self.game.camouflaged)
+            self.assertEqual(self.game.colour, [0, 0, 255])
+
+    async def test_colour_buttons_need_a_role(self):
+        self.game.colour_buttons = True
         ws = await self.client.ws_connect("/ws")
         await self.receive_status(ws)
         await ws.send_str(json.dumps({"type": "colour", "rgb": [255, 0, 0]}))
         await asyncio.sleep(0.2)  # no status comes back: phones without a role aren't sent updates
-        self.assertIsNone(self.game.colour)
-        self.assertEqual(self.game.pending, [])
+        self.assertIsNone(self.game.seen)
         await ws.close()
 
-    async def test_page_has_the_colour_picker(self):
-        page = await (await self.client.get("/")).text()
-        self.assertIn('id="colours"', page)
-        self.assertIn("type:'colour'", page)
+    async def test_both_pages_handle_the_colour(self):
+        for path in ("/", "/horizontal"):
+            with self.subTest(page=path):
+                page = await (await self.client.get(path)).text()
+                self.assertIn('id="colours"', page)
+                self.assertIn("type:'colour'", page)
+                self.assertIn("msg.palette", page)  # the test buttons come from the server, not a copy
+        horizontal = await (await self.client.get("/horizontal")).text()
+        self.assertIn("msg.camouflage", horizontal)  # BITE shows when it is locked
+
+    def test_test_colours_are_valid(self):
+        for c in server.CHAMELEON_COLOURS:
+            self.assertEqual(len(c["rgb"]), 3)
+            self.assertTrue(all(0 <= v <= 255 for v in c["rgb"]))
 
     @staticmethod
     async def _noop():

@@ -72,10 +72,24 @@ BITE_EXTRA_COMMANDS = ["b 20 8"]  # sent when the bite starts (a beep); [] for s
 BITE_WINDOW_S = 0.5    # how close together the two presses must be
 BITE_COOLDOWN_S = 1.0  # rest time after the sweep before BITE works again
 
-# Chameleon LEDs. A player picks a colour on the phone; the server sends "v r g b" (or "v off").
-# The v command is the chameleon LED command in the Bittle firmware (chameleonLed.h, made by the
-# software pair). Firmware without it simply ignores the line.
+# Chameleon colour. A camera program (for now the webcam script of the software pair) sends the colour
+# it sees to POST /api/colour. When the camera sees about the same colour for CAMOUFLAGE_S seconds, the
+# chameleon is camouflaged: the server sends "v r g b" to the Bittle (the chameleon LED command in the
+# firmware, chameleonLed.h), the chameleon on the phones takes the colour, and BITE (the tongue) unlocks.
+# Firmware without the v command simply ignores the line.
 CHAMELEON_COMMAND = "v"
+CAMOUFLAGE_S = 1.0         # how long the camera must see the same colour
+SAME_COLOUR = 60           # colours closer than this (sum of the R, G and B differences) count as the same
+BITE_NEEDS_CAMOUFLAGE = True  # False: BITE works without a colour, like before
+# Test buttons (start the server with --colour-buttons): the phones show these colours, and tapping one
+# acts as if the camera saw it. Handy while there is no camera. Both pages get this list from the server.
+CHAMELEON_COLOURS = [
+    {"name": "red", "rgb": [255, 0, 0]}, {"name": "orange", "rgb": [255, 110, 0]},
+    {"name": "yellow", "rgb": [255, 210, 0]}, {"name": "green", "rgb": [0, 220, 0]},
+    {"name": "cyan", "rgb": [0, 220, 255]}, {"name": "blue", "rgb": [0, 60, 255]},
+    {"name": "purple", "rgb": [150, 0, 255]}, {"name": "pink", "rgb": [255, 60, 150]},
+    {"name": "white", "rgb": [255, 255, 255]},
+]
 
 ble_service = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"  # Petoi BLE UART
 ble_rx_char = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  # we write commands here
@@ -162,8 +176,19 @@ def head_angle_at(t):
     return HEAD_SPIN[-1][0]  # exactly the last angle, without rounding errors
 
 
+def clean_rgb(rgb):
+    """[r, g, b] from a phone or camera as whole numbers 0-255; None stays None (= no colour)."""
+    return None if rgb is None else [int(clamp(round(float(c)), 0, 255)) for c in rgb]
+
+
+def same_colour(a, b):
+    if a is None or b is None:
+        return a is b
+    return sum(abs(x - y) for x, y in zip(a, b)) <= SAME_COLOUR
+
+
 class Game:
-    def __init__(self, legs="simple"):
+    def __init__(self, legs="simple", colour_buttons=False):
         self.leg_angles = LEG_STYLES[legs]
         self.legs = {name: {"swing": 0.0, "lift": 0.0} for name in LEGS}
         self.players = {role: set() for role in ROLES}
@@ -175,11 +200,39 @@ class Game:
         self.head_used = False  # the head only joins the robot command after the first BITE
         self.spinning = False
         self.bite_ready_at = 0.0
-        self.colour = None  # chameleon LED colour as [r, g, b] (0-255), None = off
+        self.colour = None      # chameleon LED colour as [r, g, b] (0-255), None = off
+        self.seen = None        # the colour the camera sees right now, maybe not long enough yet
+        self.camouflaged = False  # the camera saw self.colour for CAMOUFLAGE_S: BITE is unlocked
+        self.colour_buttons = colour_buttons  # phones may set the colour with test buttons
+        self.on_change = None   # async function that tells the phones (set by make_app)
+        self._camouflage_timer = None
+
+    def camera_colour(self, rgb):
+        """The camera (or a test button) sees rgb ([r, g, b] 0-255, or None for no colour)."""
+        rgb = clean_rgb(rgb)
+        if same_colour(rgb, self.seen) and (self.camouflaged or self._camouflage_timer or rgb is None):
+            return  # nothing new: the same colour is already counting down, or already done
+        self.seen = rgb
+        self.camouflaged = False
+        if self._camouflage_timer:
+            self._camouflage_timer.cancel()
+            self._camouflage_timer = None
+        if rgb is None:
+            self.set_colour(None)
+        else:  # the camera may send a colour only once, so a timer finishes the second
+            self._camouflage_timer = asyncio.get_running_loop().call_later(CAMOUFLAGE_S, self._camouflage_done)
+
+    def _camouflage_done(self):
+        self._camouflage_timer = None
+        self.camouflaged = True
+        self.set_colour(self.seen)
+        print(f"Camouflaged: {self.colour}, BITE is unlocked")
+        if self.on_change:
+            asyncio.get_running_loop().create_task(self.on_change())
 
     def set_colour(self, rgb):
         """Set the chameleon LEDs to rgb ([r, g, b], 0-255), or turn them off with None."""
-        self.colour = None if rgb is None else [int(clamp(round(float(c)), 0, 255)) for c in rgb]
+        self.colour = clean_rgb(rgb)
         line = f"{CHAMELEON_COMMAND} off" if self.colour is None else " ".join([CHAMELEON_COMMAND, *map(str, self.colour)])
         # only the newest colour matters: drop an older one that wasn't sent yet
         self.pending = [cmd for cmd in self.pending if cmd.split()[0] != CHAMELEON_COMMAND]
@@ -196,7 +249,8 @@ class Game:
         self.bite_time[role] = now
         partner = PARTNER[role]
         together = partner in self.bite_held.values() or now - self.bite_time.get(partner, -99) <= BITE_WINDOW_S
-        if not together or self.spinning or now < self.bite_ready_at:
+        locked = BITE_NEEDS_CAMOUFLAGE and not self.camouflaged  # no colour from the camera yet
+        if not together or locked or self.spinning or now < self.bite_ready_at:
             return False
         self.bite_time.clear()
         self.spinning = self.head_used = True
@@ -248,6 +302,13 @@ class Game:
             "angles": {name: self.leg_angles(name, **leg) for name, leg in self.legs.items()},
             "head": round(self.head),
             "colour": self.colour,  # chameleon LED colour [r, g, b], or None when off
+            "camouflage": {
+                "done": self.camouflaged,                          # BITE is unlocked
+                "busy": self._camouflage_timer is not None,         # camera sees a colour, counting down
+                "needed": BITE_NEEDS_CAMOUFLAGE,
+            },
+            # test colour buttons; an empty list hides them on the phones
+            "palette": CHAMELEON_COLOURS if self.colour_buttons else [],
             "bite": {
                 "pressed": sorted(set(self.bite_held.values())),  # roles holding BITE right now
                 "active": self.spinning,                          # the head sweep is running
@@ -418,11 +479,11 @@ async def websocket(request):
             elif data.get("type") == "bite" and role:
                 if game.press_bite(ws, role, bool(data.get("pressed")), lambda: broadcast(game)):
                     print("Both players hit BITE: head sweep!")
-            elif data.get("type") == "colour" and role:
+            elif data.get("type") == "colour" and role and game.colour_buttons:
                 rgb = data.get("rgb")
                 if rgb is None or (isinstance(rgb, list) and len(rgb) == 3):
-                    game.set_colour(rgb)
-                    print(f"Chameleon colour: {game.colour or 'off'}")
+                    game.camera_colour(rgb)  # a test button acts like the camera
+                    print(f"Test button colour: {rgb or 'off'}")
             elif data.get("type") == "reset":
                 game.reset()
             await broadcast(game)
@@ -436,6 +497,23 @@ async def websocket(request):
             print(f"A player left ({role})")
             await broadcast(game)
     return ws
+
+
+async def api_colour(request):
+    """The camera program sends the colour it sees here, as JSON: {"rgb": [r, g, b]} (0-255),
+    or {"rgb": null} when it sees no colour. Send it as often as you like: the server itself
+    waits until the colour has stayed the same for CAMOUFLAGE_S seconds."""
+    game = request.app["game"]
+    try:
+        rgb = (await request.json()).get("rgb")
+        if rgb is not None and not (isinstance(rgb, list) and len(rgb) == 3):
+            raise ValueError
+        game.camera_colour(rgb)
+    except (ValueError, TypeError, AttributeError):
+        return web.json_response({"ok": False, "error": 'send JSON like {"rgb": [255, 0, 0]} or {"rgb": null}'},
+                                 status=400)
+    await broadcast(game)
+    return web.json_response({"ok": True, "seen": game.seen, "colour": game.colour, "camouflaged": game.camouflaged})
 
 
 async def index(request):
@@ -460,7 +538,9 @@ def make_app(game):
     """The web app: the phone pages on / and /horizontal, the game on /ws. Used by main() and the tests."""
     app = web.Application()
     app["game"] = game
+    game.on_change = lambda: broadcast(game)  # so the camouflage timer can tell the phones
     app.router.add_get("/", index)
+    app.router.add_post("/api/colour", api_colour)
     app.router.add_get("/horizontal", horizontal)
     app.router.add_get("/ws", websocket)
     app.router.add_get("/manifest.webmanifest", manifest)
@@ -498,6 +578,8 @@ async def main():
     parser.add_argument("--port", type=int, default=8080, help="web server port (default 8080)")
     parser.add_argument("--legs", choices=sorted(LEG_STYLES), default="simple",
                         help="how the knees move: simple (default) or natural (experiment, see README)")
+    parser.add_argument("--colour-buttons", action="store_true",
+                        help="show test colour buttons on the phones, that act like the camera (for testing without a camera)")
     args = parser.parse_args()
 
     if args.serial:
@@ -509,8 +591,11 @@ async def main():
     else:
         robot = DryRunRobot()
 
-    game = Game(legs=args.legs)
+    game = Game(legs=args.legs, colour_buttons=args.colour_buttons)
     print(f"Leg movement: {args.legs}")
+    print(f"Camera: send the colour to http://localhost:{args.port}/api/colour (see README)")
+    if args.colour_buttons:
+        print("Test colour buttons are on: tapping a colour on a phone acts like the camera.")
     runner = web.AppRunner(make_app(game))
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", args.port).start()

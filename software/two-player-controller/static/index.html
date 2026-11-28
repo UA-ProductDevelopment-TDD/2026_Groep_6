@@ -162,8 +162,9 @@
     </div>
   </div>
 
-  <div class="colours" id="colours" aria-label="Chameleon colour">
-    <span class="label">Colour</span>
+  <!-- test buttons, only shown when the server runs with --colour-buttons; normally the camera sets the colour -->
+  <div class="colours hidden" id="colours" aria-label="Chameleon colour (test)">
+    <span class="label">Test colour</span>
     <!-- the swatches are added by buildColours() -->
   </div>
 
@@ -207,13 +208,10 @@ const SPLITS = [
   { title:'Diagonal',      note:'Like a chameleon walks. Easiest to start with.', roles:['diag1','diag2'] },
 ];
 const LEG_NAMES = { FL:'Left front', FR:'Right front', BL:'Left back', BR:'Right back' };
-// Chameleon colours to tap. The server turns them into "v r g b" for the Bittle's LEDs.
-const COLOURS = [
-  { name:'red',    rgb:[255, 0, 0] },   { name:'orange', rgb:[255, 110, 0] }, { name:'yellow', rgb:[255, 210, 0] },
-  { name:'green',  rgb:[0, 220, 0] },   { name:'cyan',   rgb:[0, 220, 255] }, { name:'blue',   rgb:[0, 60, 255] },
-  { name:'purple', rgb:[150, 0, 255] }, { name:'pink',   rgb:[255, 60, 150] }, { name:'white',  rgb:[255, 255, 255] },
-];
+// The chameleon colour normally comes from the camera (via the server). With --colour-buttons the server
+// also sends test colours (CHAMELEON_COLOURS in server.py, status.palette); tapping one acts like the camera.
 let colour = null;   // current LED colour [r, g, b] from the server, null = off
+let paletteBuilt = false;
 const LIFTED = 0.3;   // same threshold the old page used for "foot is up"
 
 const $ = id => document.getElementById(id);
@@ -302,6 +300,9 @@ function connect() {
     if (rolesChanged) { rolesKnown = true; buildPicker(); if (role) labelPads(); }
     players = msg.players;
     colour = msg.colour || null;
+    if (!paletteBuilt && msg.palette && msg.palette.length) {
+      buildColours(msg.palette); paletteBuilt = true; $('colours').classList.remove('hidden');
+    }
     for (const name in msg.legs) if (!mine(name) || !dragging[name]) legs[name] = msg.legs[name];
     render();
   };
@@ -343,9 +344,9 @@ function sendColour(rgb) {
   ws.send(JSON.stringify({type:'colour', rgb}));
   buzz(10);
 }
-function buildColours() {
+function buildColours(palette) {
   const box = $('colours');
-  for (const c of COLOURS) {
+  for (const c of palette) {
     const b = document.createElement('button');
     b.className = 'swatch'; b.style.background = rgbCss(c.rgb);
     b.dataset.rgb = c.rgb.join(); b.title = c.name; b.setAttribute('aria-label', c.name);
@@ -365,6 +366,7 @@ function buildColours() {
   box.appendChild(off);
 }
 function renderColours() {
+  if (!paletteBuilt) return;
   const now = colour ? colour.join() : null;
   let matched = false;
   document.querySelectorAll('.swatch[data-rgb]').forEach(b => {
@@ -471,7 +473,6 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && in
 window.addEventListener('resize', render);
 
 buildPicker();
-buildColours();
 connect();
 </script>
 </body>

@@ -68,12 +68,26 @@
   #center { display:flex; flex-direction:column; align-items:center; gap:6px; min-height:0; min-width:0; }
   #view { flex:1; width:100%; min-height:0; background:var(--panel); border-radius:16px; position:relative; }
   #view svg { position:absolute; inset:0; width:100%; height:100%; }
+  /* the drawn chameleon takes the LED colour; its crest and eye are a darker shade of it */
+  #view { --cham-dark:color-mix(in srgb, var(--cham) 72%, #000); }
+
+  /* chameleon colour buttons, along the bottom of the chameleon view */
+  #colours { position:absolute; left:6px; right:6px; bottom:6px; display:flex; justify-content:center; gap:6px; z-index:1; }
+  .swatch { flex:0 1 26px; min-width:16px; aspect-ratio:1; border-radius:50%; border:2px solid var(--panel); padding:0;
+    box-shadow:0 0 0 1px #3b424e; position:relative; cursor:pointer; }
+  .swatch:active { transform:scale(.9); }
+  .swatch.on { box-shadow:0 0 0 2px var(--text); }
+  .swatch.off { background:var(--panel2); display:grid; place-items:center; }
+  .swatch.off svg { position:static; width:60%; height:60%; stroke:var(--muted); fill:none; stroke-width:2.4; stroke-linecap:round; }
+  .swatch.custom { background:conic-gradient(red, yellow, lime, cyan, blue, magenta, red); overflow:hidden; }
+  .swatch.custom input { position:absolute; inset:0; width:100%; height:100%; opacity:0; border:0; padding:0; cursor:pointer; }
   #biteRow { display:flex; align-items:center; gap:14px; }
   #bite { width:92px; height:92px; border-radius:50%; border:0; font-size:20px; font-weight:900; letter-spacing:1px;
     color:#fff; background:radial-gradient(circle at 35% 30%, #ff7d9c, var(--tongue) 60%, #b02246);
     box-shadow:0 5px 0 #7a1630, 0 8px 18px rgba(0,0,0,.45); touch-action:none; transition:transform .05s, box-shadow .05s; }
   #bite.down { transform:translateY(4px); box-shadow:0 1px 0 #7a1630, 0 3px 8px rgba(0,0,0,.45); }
   #bite.cool { filter:grayscale(.7) brightness(.7); }
+  #bite.locked { filter:grayscale(1) brightness(.55); }   /* not camouflaged yet: the tongue can't strike */
   .lamp { display:flex; flex-direction:column; align-items:center; gap:3px; font-size:11px; color:var(--muted); width:58px; }
   .lamp i { width:16px; height:16px; border-radius:50%; background:#333a45; display:block; transition:background .1s; }
   .lamp.on i { background:var(--up); box-shadow:0 0 10px var(--up); }
@@ -116,7 +130,9 @@
       </div>
     </div>
     <div id="center">
-      <div id="view"><svg id="dog" viewBox="0 0 320 170" preserveAspectRatio="xMidYMid meet" aria-label="Side view of the chameleon Bittle"></svg></div>
+      <div id="view"><svg id="dog" viewBox="0 0 320 170" preserveAspectRatio="xMidYMid meet" aria-label="Side view of the chameleon Bittle"></svg>
+        <!-- test buttons, only with --colour-buttons; normally the camera sets the colour -->
+        <div id="colours" class="hidden" aria-label="Chameleon colour (test)"><!-- filled by buildColours() --></div></div>
       <div id="biteRow">
         <div class="lamp" id="lampMe"><i></i>you</div>
         <button id="bite">BITE</button>
@@ -149,6 +165,10 @@ const legs = { FL:{swing:0,lift:0}, FR:{swing:0,lift:0}, BL:{swing:0,lift:0}, BR
 let angles = { FL:[42,13], FR:[42,13], BL:[48,12], BR:[48,12] };
 let role = null, ws = null, players = {}, bite = { pressed:[], active:false, cooldown:false };
 let head = 0, headShown = 0, biteHeld = false;   // head angle from the laptop, and the smoothed one we draw
+// Chameleon colour [r, g, b] from the laptop (null = off). It comes from the camera: once the camera has
+// seen the same colour for a second, the chameleon is camouflaged and BITE unlocks (camouflage.done).
+// Test buttons (server --colour-buttons) come from the server too (status.palette) and act like the camera.
+let colour = null, paletteBuilt = false, camouflage = { done:false, busy:false, needed:true };
 const dragging = {}, dirty = new Set();
 const mine = name => role && ROLES[role].legs.includes(name);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -172,6 +192,11 @@ function connect() {
     if (msg.angles) angles = msg.angles;
     if (msg.bite) bite = msg.bite;
     if (typeof msg.head === 'number') head = msg.head;
+    colour = msg.colour || null;
+    if (msg.camouflage) camouflage = msg.camouflage;
+    if (!paletteBuilt && msg.palette && msg.palette.length) {
+      buildColours(msg.palette); paletteBuilt = true; $('colours').classList.remove('hidden');
+    }
     for (const name in msg.legs) if (!mine(name) || !dragging[name]) legs[name] = msg.legs[name];
     render();
   };
@@ -260,6 +285,44 @@ $('bite').addEventListener('pointerup', () => setBite(false));
 $('bite').addEventListener('pointercancel', () => setBite(false));
 $('bite').addEventListener('contextmenu', e => e.preventDefault());
 
+// ---------- chameleon colour ----------
+const rgbCss = rgb => `rgb(${rgb.join(',')})`;
+const hexToRgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+function buildColours(palette) {
+  const box = $('colours');
+  const add = (el, title, onclick) => {
+    el.className = 'swatch ' + el.className; el.title = title; el.setAttribute('aria-label', title);
+    if (onclick) el.onclick = onclick;
+    box.appendChild(el);
+  };
+  for (const c of palette) {
+    const b = document.createElement('button');
+    b.style.background = rgbCss(c.rgb); b.dataset.rgb = c.rgb.join();
+    add(b, c.name, () => send({type:'colour', rgb:c.rgb}));
+  }
+  const custom = document.createElement('label');   // any other colour: the phone's own colour picker
+  custom.className = 'custom';
+  custom.innerHTML = '<input type="color" value="#ff8a4f" aria-label="Pick any colour">';
+  custom.querySelector('input').addEventListener('change', e => send({type:'colour', rgb:hexToRgb(e.target.value)}));
+  add(custom, 'Pick any colour');
+  const off = document.createElement('button');
+  off.className = 'off';
+  off.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  add(off, 'LEDs off', () => send({type:'colour', rgb:null}));
+}
+function renderColours() {
+  if (colour) $('view').style.setProperty('--cham', rgbCss(colour));
+  else $('view').style.removeProperty('--cham');            // LEDs off: the usual green
+  if (!paletteBuilt) return;
+  const now = colour ? colour.join() : null;
+  let matched = false;
+  document.querySelectorAll('.swatch[data-rgb]').forEach(b => {
+    const on = b.dataset.rgb === now; b.classList.toggle('on', on); matched ||= on;
+  });
+  document.querySelector('.swatch.custom').classList.toggle('on', !!colour && !matched);
+  document.querySelector('.swatch.off').classList.toggle('on', !colour);
+}
+
 // send leg updates at most ~20 times a second
 setInterval(() => {
   for (const name of dirty) send({type:'leg', leg:name, ...legs[name]});
@@ -295,6 +358,10 @@ function render() {
   $('lampMe').classList.toggle('on', biteHeld);
   $('lampThem').classList.toggle('on', bite.pressed.includes(partner));
   $('bite').classList.toggle('cool', bite.cooldown && !bite.active);
+  const locked = camouflage.needed && !camouflage.done;   // the tongue needs camouflage first
+  $('bite').classList.toggle('locked', locked);
+  $('bite').title = locked ? 'Camouflage first: show the camera a colour' : 'Press together with your partner';
+  renderColours();
 }
 
 // ---------- live side view of the chameleon Bittle (head on the right) ----------
@@ -337,13 +404,13 @@ function drawDog() {
   // tail curl, body, crest
   s += `<path d="M86 76 C 50 70, 30 90, 40 108 C 48 122, 70 116, 64 102 C 60 94, 50 98, 54 104" fill="none" stroke="var(--cham)" stroke-width="7" stroke-linecap="round"/>`;
   s += `<rect x="80" y="56" width="160" height="38" rx="18" fill="var(--cham)"/>`;
-  s += `<path d="M96 57 L104 46 L112 57 L120 46 L128 57 L136 46 L144 57 L152 46 L160 57 L168 46 L176 57 L184 46 L192 57 L200 46 L208 57 L216 46 L224 57" fill="#2f9a54"/>`;
+  s += `<path d="M96 57 L104 46 L112 57 L120 46 L128 57 L136 46 L144 57 L152 46 L160 57 L168 46 L176 57 L184 46 L192 57 L200 46 L208 57 L216 46 L224 57" fill="var(--cham-dark)"/>`;
   // head with casque and big eye; when it turns we see it foreshortened (squashed sideways from the neck)
   const squash = Math.max(0.12, Math.abs(Math.cos(turn)));
   const facing = Math.cos(turn) < 0 ? -1 : 1;                  // past 90 degrees it points backwards
   s += `<g transform="translate(234 72) scale(${(squash * facing).toFixed(3)} 1) translate(-234 -72)">`;
   s += `<path d="M232 60 L262 36 L300 56 L300 74 L268 88 L234 88 Z" fill="var(--cham)"/>`;
-  s += `<circle cx="276" cy="58" r="10" fill="#2f9a54"/><circle cx="278" cy="57" r="5.5" fill="#14161a"/><circle cx="280" cy="55" r="1.8" fill="#fff"/>`;
+  s += `<circle cx="276" cy="58" r="10" fill="var(--cham-dark)"/><circle cx="278" cy="57" r="5.5" fill="#14161a"/><circle cx="280" cy="55" r="1.8" fill="#fff"/>`;
   s += `<line x1="268" y1="74" x2="300" y2="68" stroke="#1f6e3b" stroke-width="2"/>`;
   s += `</g>`;
   // top-view dial: grey arc = everything the head servo can reach, arrow = where it points now
@@ -357,6 +424,12 @@ function drawDog() {
   s += ['FL', 'BL'].map(drawLeg).join('');                                       // near legs on top
   s += `<text x="160" y="22" fill="var(--muted)" font-size="11" text-anchor="middle" font-family="system-ui">`
      + `<tspan fill="var(--legA)">●</tspan> left legs   <tspan fill="var(--legB)">●</tspan> right legs   faded = partner</text>`;
+  // camouflage status: what the players are waiting for before BITE works
+  const note = bite.active ? null
+    : camouflage.done ? ['Camouflaged! BITE is ready', 'var(--up)']
+    : camouflage.busy ? ['Camouflaging…', 'var(--text)']
+    : camouflage.needed ? ['Show the camera a colour', 'var(--muted)'] : null;
+  if (note) s += `<text x="160" y="40" fill="${note[1]}" font-size="11" font-weight="700" text-anchor="middle" font-family="system-ui">${note[0]}</text>`;
   if (bite.active) s += `<text x="160" y="40" fill="var(--tongue)" font-size="14" font-weight="800" text-anchor="middle" font-family="system-ui">HEAD SWEEP!</text>`;
   $('dog').innerHTML = s;
   requestAnimationFrame(drawDog);

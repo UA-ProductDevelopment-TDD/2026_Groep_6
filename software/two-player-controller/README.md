@@ -43,7 +43,7 @@ The page is `static/index.html`. The UI pair designs it there. It has:
 - **Vibration** when the foot lifts or touches down (Android; iPhones don't allow it).
 - **Screen stays on** while you play, but only on `https://` or `localhost`. The phones open `http://<laptop IP>`, where browsers don't allow it, so the page shows a tip to set the screen timeout longer instead.
 - **Landscape:** turn the phone sideways to get one pad per thumb with the dog in the middle.
-- **Chameleon colour:** a row of colours under the dog. Tap one (or the rainbow circle for any colour, or ✕ for off) and the server sends `v r g b` (or `v off`) to the Bittle. The back of the little dog and the chosen circle show the current colour on both phones. The `v` command needs the chameleon LED firmware (`chameleonLed.h`); older firmware ignores it. Bittle Studio doesn't show the colour yet.
+- **Chameleon colour:** the back of the little dog takes the colour the camera found (see [Camera colour and camouflage](#camera-colour-and-camouflage)).
 
 ## How to play
 
@@ -65,7 +65,7 @@ A landscape page for the front / back split, made by the UI pair. Open `http://<
 - One player picks **FRONT LEGS**, the other **BACK LEGS**.
 - Each side of the screen is one leg (left side = the dog's left leg) with two sliders: **Swing** (outer edge) moves the leg forward/back and stays where you leave it, **Lift** (inner edge) raises the foot and drops back down when you let go (`LIFT_SPRINGS_BACK` in the page).
 - The middle shows a **live side view** of the chameleon Bittle. The server sends the joint angles it gives the robot (`angles` in the status), so the drawing follows `--legs` and needs no copy of the formula. Your legs are bright, your partner's faded.
-- **BITE** only works when **both players press together** (within `BITE_WINDOW_S`, or while the other is still holding). Then the robot beeps and the head servo sweeps through its whole range: all the way to one side, all the way to the other, and back to the middle (about 3 s). A dial in the drawing shows where the head points. It's a test of the servo before the head is rebuilt into the chameleon's tongue.
+- **BITE** only works when the chameleon is **camouflaged** (see below; until then the button is grey and the drawing says *Show the camera a colour*), and when **both players press together** (within `BITE_WINDOW_S`, or while the other is still holding). Then the robot beeps and the head servo sweeps through its whole range: all the way to one side, all the way to the other, and back to the middle (about 3 s). A dial in the drawing shows where the head points. It's a test of the servo before the head is rebuilt into the chameleon's tongue.
 
 A full 360° turn isn't possible: a normal servo can't spin round, and the firmware limits the Bittle's head to -120..+120° (`angleLimit` in `software/arduino/src/OpenCat.h`). In Bittle Studio the 3D head stops at ±90°, the limit of the 3D model.
 The head only joins the `i` command after the first BITE, so nothing changes for players on the portrait page.
@@ -78,6 +78,32 @@ The head only joins the `i` command after the first BITE, so nothing changes for
 - **iPhone (Safari):** open `/horizontal`, tap **Share** > **Add to Home Screen**. iPhones can't lock the direction, so hold the phone sideways.
 
 The app remembers the laptop address. If the laptop gets another address, delete the app and install it again.
+
+## Camera colour and camouflage
+
+The chameleon first has to blend in, and only then can it strike with its tongue:
+
+```
+camera program ──POST /api/colour──> server.py ──"v r g b"──> Bittle LEDs
+                                         └──────────────────> phones: chameleon takes the colour, BITE unlocks
+```
+
+1. A camera program sends the colour it sees to the server, as often as it likes:
+   `POST http://<laptop>:8080/api/colour` with JSON `{"rgb": [255, 0, 0]}`, or `{"rgb": null}` when it sees no colour.
+2. When the camera keeps seeing about the same colour for `CAMOUFLAGE_S` (1 second), the chameleon is **camouflaged**: the server sends `v r g b` to the Bittle, the chameleon on both phones takes the colour, and **BITE** unlocks. The horizontal page shows *Camouflaging…* while it counts down and *Camouflaged! BITE is ready* when done.
+3. When the camera sees another colour, BITE locks again and the count starts over. The LEDs keep the old colour until the new one has held for a second.
+
+The camera program runs separately and only talks to the server, never to the Bittle itself: the server already holds the connection to the robot, and the robot can only listen to one program at a time. Which camera is used doesn't matter to the server. For now the software pair tests with a laptop webcam (`webcam_to_leds.py` on their branch); the real camera is ordered. Sending a colour from Python, for example:
+
+```python
+import json, urllib.request
+body = json.dumps({"rgb": [255, 0, 0]}).encode()
+urllib.request.urlopen(urllib.request.Request("http://localhost:8080/api/colour", body, {"Content-Type": "application/json"}))
+```
+
+**Without a camera:** start the server with `--colour-buttons` (e.g. `python server.py --dry-run --colour-buttons`). Both pages then show a row of test colours (the rainbow circle for any colour, ✕ for none). Tapping one acts exactly as if the camera saw it, so you can test the whole flow. The list is `CHAMELEON_COLOURS` in `server.py`; both pages get it from there.
+
+The `v` command needs the chameleon LED firmware (`chameleonLed.h`, on the software pair's branch until it is merged); older firmware ignores it. Bittle Studio doesn't show the colour yet.
 
 ## Tuning
 
@@ -94,6 +120,9 @@ All the numbers are at the top of `server.py`:
 | `HEAD_JOINT`, `HEAD_SPIN` | Which servo BITE sweeps (0 = head; later the tongue servo) and the sweep as (angle, seconds) points. Use smaller angles to test carefully first |
 | `BITE_EXTRA_COMMANDS` | Sent when BITE starts (default a beep, `[]` for silence) |
 | `BITE_WINDOW_S`, `BITE_COOLDOWN_S` | How close together the two presses must be, and the rest time after a sweep |
+| `CAMOUFLAGE_S`, `SAME_COLOUR` | How long the camera must see the same colour, and how different two colours may be and still count as the same |
+| `BITE_NEEDS_CAMOUFLAGE` | `False` lets BITE work without a camera colour, like before |
+| `CHAMELEON_COLOURS` | The test colours shown with `--colour-buttons` |
 
 The defaults come from Bittle's own walking gait in the OpenCat firmware. They haven't been tested on a real robot yet. If a leg moves the wrong way or too far, change these numbers first. Start with small moves. If the robot falls over and tries to stand back up on its own, that's the firmware's fall recovery.
 

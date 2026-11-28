@@ -150,6 +150,35 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         await self.bite(back)                  # ...and the partner taps right after
         self.assertTrue(self.game.spinning)
 
+    async def test_colour_goes_to_the_robot_as_v_command(self):
+        diag1, diag2 = await self.join("diag1"), await self.join("diag2")
+        await diag1.send_str(json.dumps({"type": "colour", "rgb": [255, 110.4, 300]}))
+        status = await self.latest_status(diag1)
+        self.assertEqual(status["colour"], [255, 110, 255])  # rounded and kept within 0-255
+        self.assertEqual(self.game.pending, ["v 255 110 255"])
+        # a newer colour replaces one that wasn't sent yet, so the robot never lags behind
+        await diag2.send_str(json.dumps({"type": "colour", "rgb": [0, 0, 255]}))
+        await self.latest_status(diag2)
+        self.assertEqual(self.game.pending, ["v 0 0 255"])
+        await diag2.send_str(json.dumps({"type": "colour", "rgb": None}))
+        status = await self.latest_status(diag2)
+        self.assertIsNone(status["colour"])
+        self.assertEqual(self.game.pending, ["v off"])
+
+    async def test_colour_needs_a_role(self):
+        ws = await self.client.ws_connect("/ws")
+        await self.receive_status(ws)
+        await ws.send_str(json.dumps({"type": "colour", "rgb": [255, 0, 0]}))
+        await asyncio.sleep(0.2)  # no status comes back: phones without a role aren't sent updates
+        self.assertIsNone(self.game.colour)
+        self.assertEqual(self.game.pending, [])
+        await ws.close()
+
+    async def test_page_has_the_colour_picker(self):
+        page = await (await self.client.get("/")).text()
+        self.assertIn('id="colours"', page)
+        self.assertIn("type:'colour'", page)
+
     @staticmethod
     async def _noop():
         pass

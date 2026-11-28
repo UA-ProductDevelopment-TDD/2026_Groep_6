@@ -43,6 +43,7 @@ The page is `static/index.html`. The UI pair designs it there. It has:
 - **Vibration** when the foot lifts or touches down (Android; iPhones don't allow it).
 - **Screen stays on** while you play, but only on `https://` or `localhost`. The phones open `http://<laptop IP>`, where browsers don't allow it, so the page shows a tip to set the screen timeout longer instead.
 - **Landscape:** turn the phone sideways to get one pad per thumb with the dog in the middle.
+- **Chameleon colour:** a row of colours under the dog. Tap one (or the rainbow circle for any colour, or ✕ for off) and the server sends `v r g b` (or `v off`) to the Bittle. The back of the little dog and the chosen circle show the current colour on both phones. The `v` command needs the chameleon LED firmware (`chameleonLed.h`); older firmware ignores it. Bittle Studio doesn't show the colour yet.
 
 ## How to play
 

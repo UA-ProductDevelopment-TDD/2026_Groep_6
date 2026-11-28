@@ -72,6 +72,11 @@ BITE_EXTRA_COMMANDS = ["b 20 8"]  # sent when the bite starts (a beep); [] for s
 BITE_WINDOW_S = 0.5    # how close together the two presses must be
 BITE_COOLDOWN_S = 1.0  # rest time after the sweep before BITE works again
 
+# Chameleon LEDs. A player picks a colour on the phone; the server sends "v r g b" (or "v off").
+# The v command is the chameleon LED command in the Bittle firmware (chameleonLed.h, made by the
+# software pair). Firmware without it simply ignores the line.
+CHAMELEON_COMMAND = "v"
+
 ble_service = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"  # Petoi BLE UART
 ble_rx_char = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  # we write commands here
 
@@ -170,6 +175,16 @@ class Game:
         self.head_used = False  # the head only joins the robot command after the first BITE
         self.spinning = False
         self.bite_ready_at = 0.0
+        self.colour = None  # chameleon LED colour as [r, g, b] (0-255), None = off
+
+    def set_colour(self, rgb):
+        """Set the chameleon LEDs to rgb ([r, g, b], 0-255), or turn them off with None."""
+        self.colour = None if rgb is None else [int(clamp(round(float(c)), 0, 255)) for c in rgb]
+        line = f"{CHAMELEON_COMMAND} off" if self.colour is None else " ".join([CHAMELEON_COMMAND, *map(str, self.colour)])
+        # only the newest colour matters: drop an older one that wasn't sent yet
+        self.pending = [cmd for cmd in self.pending if cmd.split()[0] != CHAMELEON_COMMAND]
+        self.pending.append(line)
+        self.changed.set()
 
     def press_bite(self, ws, role, pressed, on_change):
         """A player pressed (or let go of) BITE. Returns True if this press started the head sweep."""
@@ -232,6 +247,7 @@ class Game:
             # joint angles the robot gets, so the horizontal page can draw the legs without its own formula
             "angles": {name: self.leg_angles(name, **leg) for name, leg in self.legs.items()},
             "head": round(self.head),
+            "colour": self.colour,  # chameleon LED colour [r, g, b], or None when off
             "bite": {
                 "pressed": sorted(set(self.bite_held.values())),  # roles holding BITE right now
                 "active": self.spinning,                          # the head sweep is running
@@ -402,6 +418,11 @@ async def websocket(request):
             elif data.get("type") == "bite" and role:
                 if game.press_bite(ws, role, bool(data.get("pressed")), lambda: broadcast(game)):
                     print("Both players hit BITE: head sweep!")
+            elif data.get("type") == "colour" and role:
+                rgb = data.get("rgb")
+                if rgb is None or (isinstance(rgb, list) and len(rgb) == 3):
+                    game.set_colour(rgb)
+                    print(f"Chameleon colour: {game.colour or 'off'}")
             elif data.get("type") == "reset":
                 game.reset()
             await broadcast(game)

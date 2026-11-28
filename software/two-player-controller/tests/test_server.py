@@ -254,6 +254,7 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("msg.palette", page)  # the test buttons come from the server, not a copy
         horizontal = await (await self.client.get("/horizontal")).text()
         self.assertIn("msg.camouflage", horizontal)  # BITE shows when it is locked
+        self.assertIn("drawTongue", horizontal)      # and the drawn tongue shoots out on a bite
 
     def test_test_colours_are_valid(self):
         for c in server.CHAMELEON_COLOURS:

@@ -75,6 +75,8 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         page = await response.text()
         self.assertIn("BITE", page)
+        self.assertIn('id="guideBtn"', page)  # the walking guide (ghost thumbs) replaced the WALK button
+        self.assertNotIn("SHOOT", page)
         self.assertIn('rel="manifest"', page)
         response = await self.client.get("/manifest.webmanifest")
         self.assertEqual(response.status, 200)

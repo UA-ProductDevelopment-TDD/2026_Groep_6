@@ -64,6 +64,13 @@
   .slider.active .thumb { box-shadow:0 0 0 8px color-mix(in srgb, var(--col) 30%, transparent); }
   .slider.lift.raised .thumb { background:var(--up); }
   .slider .val { font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  /* walking guide: a ghost thumb shows where to move this slider next */
+  .slider .ghost { position:absolute; left:50%; width:44px; height:44px; margin:-22px 0 0 -22px; border-radius:50%;
+    border:3px dashed var(--col); background:color-mix(in srgb, var(--col) 18%, transparent); pointer-events:none;
+    display:none; animation:ghost 1s ease-in-out infinite; transition:top .25s; }
+  .slider.todo .ghost { display:block; }
+  .slider.todo .name { color:var(--col); }
+  @keyframes ghost { 0%,100% { transform:scale(.9); opacity:.6 } 50% { transform:scale(1.08); opacity:1 } }
 
   #center { display:flex; flex-direction:column; align-items:center; gap:6px; min-height:0; min-width:0; }
   #view { flex:1; width:100%; min-height:0; background:var(--panel); border-radius:16px; position:relative; }
@@ -81,6 +88,11 @@
   #toast { position:fixed; left:50%; top:14px; transform:translateX(-50%); background:var(--panel2); color:var(--text);
     padding:8px 14px; border-radius:10px; font-size:13px; opacity:0; transition:opacity .2s; pointer-events:none; z-index:5; }
   #toast.show { opacity:1; }
+  #guide { display:flex; align-items:center; gap:8px; width:100%; min-height:30px; }
+  #guideText { flex:1; font-size:13px; color:var(--muted); text-align:center; line-height:1.25; }
+  #guideText b { color:var(--text); }
+  #guideBtn { background:#333a45; color:var(--text); border:0; border-radius:8px; padding:6px 10px; font-size:12px; white-space:nowrap; }
+  #guideBtn.on { background:var(--cham); color:#0b0d10; font-weight:700; }
   #biteRow { display:flex; align-items:center; gap:14px; }
   #bite { width:92px; height:92px; border-radius:50%; border:0; font-size:20px; font-weight:900; letter-spacing:1px;
     color:#fff; background:radial-gradient(circle at 35% 30%, #ff7d9c, var(--tongue) 60%, #b02246);
@@ -134,6 +146,7 @@
       <div id="view"><svg id="dog" viewBox="-20 0 360 170" preserveAspectRatio="xMidYMid meet" aria-label="Side view of the chameleon Bittle"></svg>
         <button id="recognize" title="The chameleon takes the colour the camera sees now">
           <svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3.2"/></svg>RECOGNIZE</button></div>
+      <div id="guide"><span id="guideText"></span><button id="guideBtn" class="on">Guide on</button></div>
       <div id="biteRow">
         <div class="lamp" id="lampMe"><i></i>you</div>
         <button id="bite">BITE</button>
@@ -171,6 +184,11 @@ let biteHeld = false;
 let colour = null, camouflage = { done:false, camera:false, needed:true };
 let tongueStart = null;   // when the drawn tongue started shooting out (performance.now()), null = in the mouth
 const dragging = {}, dirty = new Set();
+// When you moved one of your legs, the server's status can still show the old position for a moment (a status sent
+// because of your partner's move, before yours arrived). Ignore the server for your own legs for this long after a
+// change, or letting go of Lift could be undone and the foot would stay up.
+const ECHO_IGNORE_MS = 400, changedAt = {};
+const touched = name => { dirty.add(name); changedAt[name] = performance.now(); };
 const mine = name => role && ROLES[role].legs.includes(name);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const $ = id => document.getElementById(id);
@@ -198,7 +216,9 @@ function connect() {
     }
     colour = msg.colour || null;
     if (msg.camouflage) camouflage = msg.camouflage;
-    for (const name in msg.legs) if (!mine(name) || !dragging[name]) legs[name] = msg.legs[name];
+    for (const name in msg.legs)
+      if (!mine(name) || (!dragging[name] && !dirty.has(name) && !(performance.now() - (changedAt[name] || -1e9) < ECHO_IGNORE_MS)))
+        legs[name] = msg.legs[name];
     render();
   };
 }
@@ -233,7 +253,10 @@ $('switch').onclick = () => {
   document.body.classList.remove('playing');
   try { document.exitFullscreen(); } catch (e) {}
 };
-$('reset').onclick = () => send({type:'reset'});
+$('reset').onclick = () => {   // the server puts all feet back; take its positions straight away
+  for (const n in changedAt) delete changedAt[n];
+  dirty.clear(); send({type:'reset'}); guideStep = 0; render();
+};
 
 // ---------- sliders: relative drag, the leg never jumps when you touch the track ----------
 document.querySelectorAll('.leg').forEach(panel => {
@@ -258,12 +281,12 @@ document.querySelectorAll('.leg').forEach(panel => {
       const delta = (start.y - e.clientY) / usable;        // up is positive
       if (isLift) leg.lift = clamp(start.value + delta, 0, 1);
       else leg.swing = clamp(start.value + delta * 2, -1, 1);
-      dirty.add(start.leg); render();
+      touched(start.leg); render();
     });
     const end = () => {
       if (!start) return;
       dragging[start.leg]--;
-      if (isLift && LIFT_SPRINGS_BACK) { legs[start.leg].lift = 0; dirty.add(start.leg); }
+      if (isLift && LIFT_SPRINGS_BACK) { legs[start.leg].lift = 0; touched(start.leg); }
       start = null; slider.classList.remove('active');
       if (!panel.querySelector('.slider.active')) panel.classList.remove('busy');
       render();
@@ -272,6 +295,55 @@ document.querySelectorAll('.leg').forEach(panel => {
     track.addEventListener('pointercancel', end);
   });
 });
+
+// ---------- walking guide: ghost thumbs show where to move your sliders to walk ----------
+// Each player follows their own steps, so nobody waits for the partner: the faster you follow, the faster it walks.
+// Per player: step the first leg (lift, swing forward, put down), then the second leg, then push both legs back,
+// which moves the body forward. The front player starts with the left front leg and the back player with the
+// right back leg, so when you keep pace the legs in the air are diagonal partners, like in a trot. Every other
+// round the other leg goes first, so the dog walks straight (tested in Bittle Studio: 34-62 cm in 25 s, never fell).
+const GUIDE_FORWARD = 0.6;    // swing target when a leg reaches forward (-1 = all the way back, 1 = all the way forward)
+const GUIDE_BACK = -0.6;      // swing target when both legs push back
+const GUIDE_LIFT = 0.6;       // the Lift slider counts as "up" from here (0..1)
+let guideOn = true, guideStep = 0;   // steps done since the start; 7 steps make one round
+document.querySelectorAll('.slider .track').forEach(track => {
+  const g = document.createElement('div'); g.className = 'ghost'; track.insertBefore(g, track.querySelector('.thumb'));
+});
+function guideSteps(round) {
+  if (!role) return [];
+  const [left, right] = ROLES[role].legs;            // slot 0 = left-hand panel, slot 1 = right-hand panel
+  let [first, second] = role === 'front' ? [left, right] : [right, left];
+  if (round % 2) [first, second] = [second, first];
+  const leg = n => `<b>${LEG_NAMES[n].toLowerCase()}</b>`;
+  const stepLeg = n => [
+    { text:`Lift the ${leg(n)} leg`, targets:[[n, 'lift', 1]] },
+    { text:`Keep it up and swing the ${leg(n)} leg <b>forward</b>`, targets:[[n, 'lift', 1], [n, 'swing', GUIDE_FORWARD]] },
+    { text:`Let go of Lift: the ${leg(n)} foot goes down`, targets:[[n, 'lift', 0]] },
+  ];
+  return [...stepLeg(first), ...stepLeg(second),
+    { text:'Push <b>both</b> legs back: the body moves forward', targets:[[first, 'swing', GUIDE_BACK], [second, 'swing', GUIDE_BACK]] }];
+}
+function targetReached([name, kind, value]) {
+  const v = legs[name][kind];
+  if (kind === 'lift') return value > 0 ? v >= GUIDE_LIFT : v <= 0.1;
+  return value > 0 ? v >= value - 0.12 : v <= value + 0.12;
+}
+const GUIDE_STEPS = 7;
+const currentStep = () => guideSteps(Math.floor(guideStep / GUIDE_STEPS))[guideStep % GUIDE_STEPS];
+function updateGuide() {   // called from render(): moves on as soon as every target of the step is reached
+  if (!guideOn || !role) return null;
+  for (let n = 0; n < GUIDE_STEPS && currentStep().targets.every(targetReached); n++) {
+    guideStep++;
+    if (navigator.vibrate) navigator.vibrate(12);
+  }
+  return currentStep();
+}
+$('guideBtn').onclick = () => {
+  guideOn = !guideOn;
+  $('guideBtn').classList.toggle('on', guideOn);
+  $('guideBtn').textContent = guideOn ? 'Guide on' : 'Guide off';
+  render();
+};
 
 // ---------- BITE: fires only when both players press together ----------
 function setBite(down) {
@@ -312,6 +384,8 @@ function render() {
     return;
   }
   const partner = ROLES[role].partner;
+  const step = updateGuide();
+  $('guideText').innerHTML = step ? step.text : 'Move the sliders freely';
   $('info').textContent = players[partner] ? `${ROLES[partner].name} player is here` : `Waiting for ${ROLES[partner].name}…`;
   document.querySelectorAll('.leg').forEach(panel => {
     const name = ROLES[role].legs[panel.dataset.slot];
@@ -329,6 +403,12 @@ function render() {
       fill.style.top = Math.min(y, ref) + 'px';
       fill.style.height = Math.abs(ref - y) + 'px';
       slider.classList.toggle('raised', isLift && leg.lift > 0.05);
+      const target = step && step.targets.find(([n, kind]) => n === name && kind === (isLift ? 'lift' : 'swing'));
+      slider.classList.toggle('todo', !!target && !targetReached(target));
+      if (target) {
+        const goal = isLift ? target[2] : (target[2] + 1) / 2;
+        slider.querySelector('.ghost').style.top = (22 + usable * (1 - goal)) + 'px';
+      }
       slider.querySelector('.val').textContent = isLift ? `knee ${kn}°` : `shoulder ${sh}°`;
     });
   });

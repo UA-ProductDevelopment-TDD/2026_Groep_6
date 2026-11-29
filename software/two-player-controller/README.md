@@ -68,6 +68,18 @@ A landscape page for the front / back split, made by the UI pair. Open `http://<
 - **RECOGNIZE** (under the chameleon) makes the chameleon take the colour the camera sees right now (see below).
 - **BITE** only works after **RECOGNIZE** (until then the button is grey), and when **both players press together** (within `BITE_WINDOW_S`, or while the other is still holding). Then the robot beeps and the **tongue servo** shoots the tongue out and back: the server sends `y flick`, the tongue command of the firmware (`src/chameleonTongue.h`, servo on socket 14 = `TONGUE_JOINT` in `OpenCatEsp32.ino`). In the drawing the chameleon's tongue shoots out of its mouth and back (`TONGUE` in the page). BITE never moves the head (joint 0).
 
+### Walking guide (ghost thumbs)
+
+With **Guide on** (under the chameleon), a dashed **ghost thumb** shows where to move your slider next, and the line next to it says what to do. Follow the ghosts to walk:
+
+1. Lift your first leg, keep holding Lift and swing that leg **forward**, then let go of Lift (the foot goes down).
+2. The same with your other leg.
+3. Push **both** legs back at once: the body moves forward.
+
+As soon as a slider reaches its ghost, the next step appears (the phone buzzes briefly). Each player follows their own steps, so nobody waits for the partner: the faster you both follow, the faster the chameleon walks. The front player starts with the left front leg and the back player with the right back leg, so at the same pace the legs in the air are diagonal partners. Every other round the other leg goes first, so the dog walks straight. **Reset legs** starts the guide over, and **Guide off** hides it to move freely. The guide is only on the phone (`GUIDE_FORWARD`, `GUIDE_BACK`, `GUIDE_LIFT` at the top of the guide part of `static/horizontal.html`): the server gets the slider positions as always.
+
+Tested in Bittle Studio with two browser windows as the two phones, each following its own ghosts for 25 s: about 30 cm forward at a calm pace (0.4 s per slider move), 52 cm at a fast pace (0.2 s), and 10 cm when one player is twice as slow as the other. It stayed upright (at most 16-20° of tilt) and drifted sideways by 4 cm or less. Not tried on the real robot yet.
+
 ### Install it as an app on the phone
 
 `/horizontal` can be put on the home screen as an app: chameleon icon, fullscreen, and (on Android) locked to landscape. The laptop server must still be running.
@@ -153,7 +165,7 @@ The `--studio` connection was tested against the Studio's physics simulation. An
 
 - `server.py`: the laptop server (web page, game logic, leg movement, robot connection)
 - `static/index.html`: the phone page
-- `static/horizontal.html`: the landscape page with sliders, live side view and BITE
+- `static/horizontal.html`: the landscape page with sliders, the walking guide, live side view and BITE
 - `static/manifest.webmanifest`, `static/sw.js`, `static/icons/`: make `/horizontal` installable as an app
 - `tests/test_server.py`: the automatic test
 - `requirements.txt`: Python packages

@@ -20,6 +20,8 @@ Use:            python webcam_to_leds.py --studio                 (Bittle Studio
                 python webcam_to_leds.py --port COM5 --studio     (both)
                 python webcam_to_leds.py --port COM5 --camera 1   (another webcam, if you have more than one)
                 python webcam_to_leds.py --list-cameras           (which camera numbers give an image?)
+                python webcam_to_leds.py --server                 (to the two-player controller: the chameleon
+                                                                   takes the colour when a player presses RECOGNIZE)
 Keys in the webcam window (all optional, you don't need them):
     w       white balance on a white sheet of paper held in the square (even more exact); r = back to automatic
     [ ]     camera darker / brighter (exposure); a = automatic exposure again
@@ -31,8 +33,10 @@ Close the Arduino Serial Monitor first, and don't connect Bittle Studio itself t
 """
 import argparse
 import colorsys
+import json
 import sys
 import time
+import urllib.request
 
 import cv2
 import numpy as np
@@ -378,6 +382,26 @@ def send(port, led, studio, rgbw):
         print('sent:', line, '| Bittle Studio:', leds.send_to_studio(line))
 
 
+def send_to_server(url, led):
+    """The colour the camera sees, to the two-player controller (software/two-player-controller/server.py).
+    The server only remembers it; the chameleon takes it when a player presses RECOGNIZE on a phone."""
+    body = json.dumps({'rgb': list(preview(led))}).encode()
+    request = urllib.request.Request(url.rstrip('/') + '/api/colour', body, {'Content-Type': 'application/json'})
+    global server_ok
+    try:  # talk to the laptop server directly, never through a proxy set up in Windows
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=1).close()
+        if not server_ok:
+            print('Sending the colour to the two-player server at', url)
+        server_ok = True
+    except OSError as error:
+        if server_ok is not False:  # say it once, not every measurement
+            print('Two-player server not reached (%s). Is server.py running?' % error)
+        server_ok = False
+
+
+server_ok = None  # did the last send to the two-player server work?
+
+
 # ---------------------------------------------------------------- window
 
 def draw(frame, led, rgb, info):
@@ -404,6 +428,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--port', help='COM port of the Bittle, e.g. COM5')
     parser.add_argument('--studio', action='store_true', help='also show the colour on the virtual LEDs in Bittle Studio')
+    parser.add_argument('--server', nargs='?', const='http://localhost:8080', metavar='URL',
+                        help='send the colour to the two-player controller (default http://localhost:8080) '
+                             'instead of to the robot: the server holds the robot connection')
     parser.add_argument('--camera', type=int, default=0, help='webcam number (default 0; try 1 if you have more)')
     parser.add_argument('--pin', type=int, default=9, help='GPIO of the LED strip (default 9; 0 = keep the pin set in the .ino)')
     parser.add_argument('--list-cameras', action='store_true', help='show which camera numbers give an image, and stop')
@@ -433,8 +460,10 @@ def main():
     if args.list_cameras:
         list_cameras()
         return
-    if not (args.port or args.studio):
-        parser.error('give --port (real Bittle) and/or --studio (Bittle Studio)')
+    if not (args.port or args.studio or args.server):
+        parser.error('give --port (real Bittle), --studio (Bittle Studio) and/or --server (two-player controller)')
+    if args.port and args.server:
+        parser.error('with --server the two-player server talks to the robot: leave out --port')
 
     camera = open_camera(args.camera)
     apply_camera_options(camera, args)
@@ -477,9 +506,12 @@ def main():
                 rgb = object_colour(frame, balance)
                 balance.update(frame, rgb)  # for the next measurement
                 led = led_colour(rgb, balance.white, follow, boost, args.led_balance, brightness=args.brightness)
+                if args.server:  # every measurement, so the server always has the colour of right now
+                    send_to_server(args.server, led)
                 if sent is None or sum(abs(a - b) for a, b in zip(led, sent)) >= MIN_CHANGE:
                     print('webcam -> object colour in the middle: %d %d %d, LEDs: R%d G%d B%d W%d' % (rgb + led))
-                    send(port, led, args.studio, rgbw)
+                    if port or args.studio:
+                        send(port, led, args.studio, rgbw)
                     sent = led
             if args.no_window:
                 time.sleep(.03)

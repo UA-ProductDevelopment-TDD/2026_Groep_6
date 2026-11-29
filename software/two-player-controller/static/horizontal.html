@@ -71,16 +71,16 @@
   /* the drawn chameleon takes the LED colour; its crest and eye are a darker shade of it */
   #view { --cham-dark:color-mix(in srgb, var(--cham) 72%, #000); }
 
-  /* chameleon colour buttons, along the bottom of the chameleon view */
-  #colours { position:absolute; left:6px; right:6px; bottom:6px; display:flex; justify-content:center; gap:6px; z-index:1; }
-  .swatch { flex:0 1 26px; min-width:16px; aspect-ratio:1; border-radius:50%; border:2px solid var(--panel); padding:0;
-    box-shadow:0 0 0 1px #3b424e; position:relative; cursor:pointer; }
-  .swatch:active { transform:scale(.9); }
-  .swatch.on { box-shadow:0 0 0 2px var(--text); }
-  .swatch.off { background:var(--panel2); display:grid; place-items:center; }
-  .swatch.off svg { position:static; width:60%; height:60%; stroke:var(--muted); fill:none; stroke-width:2.4; stroke-linecap:round; }
-  .swatch.custom { background:conic-gradient(red, yellow, lime, cyan, blue, magenta, red); overflow:hidden; }
-  .swatch.custom input { position:absolute; inset:0; width:100%; height:100%; opacity:0; border:0; padding:0; cursor:pointer; }
+  /* RECOGNIZE: the chameleon takes the colour the camera sees, along the bottom of the chameleon view */
+  #recognize { position:absolute; left:50%; bottom:8px; transform:translateX(-50%); z-index:1; display:flex; align-items:center;
+    gap:7px; padding:7px 16px 7px 12px; border-radius:999px; border:0; font-size:13px; font-weight:800; letter-spacing:1px;
+    color:#14161a; background:var(--cham); box-shadow:0 3px 0 var(--cham-dark), 0 5px 12px rgba(0,0,0,.4); cursor:pointer; }
+  #recognize svg { position:static; width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2.2; }
+  #recognize:active { transform:translateX(-50%) translateY(2px); box-shadow:0 1px 0 var(--cham-dark); }
+  #recognize.nocam { filter:grayscale(1) brightness(.6); }   /* no camera program is sending colours */
+  #toast { position:fixed; left:50%; top:14px; transform:translateX(-50%); background:var(--panel2); color:var(--text);
+    padding:8px 14px; border-radius:10px; font-size:13px; opacity:0; transition:opacity .2s; pointer-events:none; z-index:5; }
+  #toast.show { opacity:1; }
   #biteRow { display:flex; align-items:center; gap:14px; }
   #bite { width:92px; height:92px; border-radius:50%; border:0; font-size:20px; font-weight:900; letter-spacing:1px;
     color:#fff; background:radial-gradient(circle at 35% 30%, #ff7d9c, var(--tongue) 60%, #b02246);
@@ -101,11 +101,12 @@
 </head>
 <body>
 
+<div id="toast"></div>
 <div id="rotate"><div class="phone"></div><b>Turn your phone sideways</b><span style="color:var(--muted)">This controller works in landscape.</span></div>
 
 <section id="pick">
   <h1>Bittle Duo · Horizontal</h1>
-  <p>One of you steers the two front legs, the other the two back legs. Hit <b>BITE</b> together and the head sweeps all the way round (a servo test for the future tongue).</p>
+  <p>One of you steers the two front legs, the other the two back legs. Press <b>RECOGNIZE</b> so the chameleon takes the colour the camera sees, then hit <b>BITE</b> together and the tongue shoots out.</p>
   <div class="pair">
     <button data-role="front">FRONT LEGS<small id="cnt-front">free</small></button>
     <button data-role="back">BACK LEGS<small id="cnt-back">free</small></button>
@@ -131,8 +132,8 @@
     </div>
     <div id="center">
       <div id="view"><svg id="dog" viewBox="-20 0 360 170" preserveAspectRatio="xMidYMid meet" aria-label="Side view of the chameleon Bittle"></svg>
-        <!-- test buttons, only with --colour-buttons; normally the camera sets the colour -->
-        <div id="colours" class="hidden" aria-label="Chameleon colour (test)"><!-- filled by buildColours() --></div></div>
+        <button id="recognize" title="The chameleon takes the colour the camera sees now">
+          <svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3.2"/></svg>RECOGNIZE</button></div>
       <div id="biteRow">
         <div class="lamp" id="lampMe"><i></i>you</div>
         <button id="bite">BITE</button>
@@ -164,11 +165,10 @@ const legs = { FL:{swing:0,lift:0}, FR:{swing:0,lift:0}, BL:{swing:0,lift:0}, BR
 // joint angles the robot gets, as [shoulder, knee], sent by the server (it owns the formula and --legs style)
 let angles = { FL:[42,13], FR:[42,13], BL:[48,12], BR:[48,12] };
 let role = null, ws = null, players = {}, bite = { pressed:[], active:false, cooldown:false };
-let head = 0, headShown = 0, biteHeld = false;   // head angle from the laptop, and the smoothed one we draw
-// Chameleon colour [r, g, b] from the laptop (null = off). It comes from the camera: once the camera has
-// seen the same colour for a second, the chameleon is camouflaged and BITE unlocks (camouflage.done).
-// Test buttons (server --colour-buttons) come from the server too (status.palette) and act like the camera.
-let colour = null, paletteBuilt = false, camouflage = { done:false, busy:false, needed:true };
+let biteHeld = false;
+// Chameleon colour [r, g, b] from the laptop (null = off). The camera program keeps sending the laptop what it
+// sees; when a player presses RECOGNIZE the chameleon takes that colour and BITE unlocks (camouflage.done).
+let colour = null, camouflage = { done:false, camera:false, needed:true };
 let tongueStart = null;   // when the drawn tongue started shooting out (performance.now()), null = in the mouth
 const dragging = {}, dirty = new Set();
 const mine = name => role && ROLES[role].legs.includes(name);
@@ -187,6 +187,7 @@ function connect() {
                        setTimeout(connect, 1000); };
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
+    if (msg.type === 'toast') return toast(msg.text);
     if (msg.type !== 'status') return;
     players = msg.players || {};
     if (msg.roles) for (const r in ROLES) if (msg.roles[r]) ROLES[r].legs = msg.roles[r];
@@ -195,12 +196,8 @@ function connect() {
       if (msg.bite.active && !bite.active) tongueStart = performance.now();   // BITE just fired: shoot the tongue
       bite = msg.bite;
     }
-    if (typeof msg.head === 'number') head = msg.head;
     colour = msg.colour || null;
     if (msg.camouflage) camouflage = msg.camouflage;
-    if (!paletteBuilt && msg.palette && msg.palette.length) {
-      buildColours(msg.palette); paletteBuilt = true; $('colours').classList.remove('hidden');
-    }
     for (const name in msg.legs) if (!mine(name) || !dragging[name]) legs[name] = msg.legs[name];
     render();
   };
@@ -289,42 +286,18 @@ $('bite').addEventListener('pointerup', () => setBite(false));
 $('bite').addEventListener('pointercancel', () => setBite(false));
 $('bite').addEventListener('contextmenu', e => e.preventDefault());
 
-// ---------- chameleon colour ----------
+// ---------- chameleon colour: RECOGNIZE takes the colour the camera sees ----------
 const rgbCss = rgb => `rgb(${rgb.join(',')})`;
-const hexToRgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-function buildColours(palette) {
-  const box = $('colours');
-  const add = (el, title, onclick) => {
-    el.className = 'swatch ' + el.className; el.title = title; el.setAttribute('aria-label', title);
-    if (onclick) el.onclick = onclick;
-    box.appendChild(el);
-  };
-  for (const c of palette) {
-    const b = document.createElement('button');
-    b.style.background = rgbCss(c.rgb); b.dataset.rgb = c.rgb.join();
-    add(b, c.name, () => send({type:'colour', rgb:c.rgb}));
-  }
-  const custom = document.createElement('label');   // any other colour: the phone's own colour picker
-  custom.className = 'custom';
-  custom.innerHTML = '<input type="color" value="#ff8a4f" aria-label="Pick any colour">';
-  custom.querySelector('input').addEventListener('change', e => send({type:'colour', rgb:hexToRgb(e.target.value)}));
-  add(custom, 'Pick any colour');
-  const off = document.createElement('button');
-  off.className = 'off';
-  off.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-  add(off, 'LEDs off', () => send({type:'colour', rgb:null}));
+$('recognize').onclick = () => send({type:'recognize'});
+let toastTimer = null;
+function toast(text) {
+  $('toast').textContent = text; $('toast').classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2200);
 }
 function renderColours() {
   if (colour) $('view').style.setProperty('--cham', rgbCss(colour));
   else $('view').style.removeProperty('--cham');            // LEDs off: the usual green
-  if (!paletteBuilt) return;
-  const now = colour ? colour.join() : null;
-  let matched = false;
-  document.querySelectorAll('.swatch[data-rgb]').forEach(b => {
-    const on = b.dataset.rgb === now; b.classList.toggle('on', on); matched ||= on;
-  });
-  document.querySelector('.swatch.custom').classList.toggle('on', !!colour && !matched);
-  document.querySelector('.swatch.off').classList.toggle('on', !colour);
+  $('recognize').classList.toggle('nocam', !camouflage.camera);
 }
 
 // send leg updates at most ~20 times a second
@@ -364,7 +337,7 @@ function render() {
   $('bite').classList.toggle('cool', bite.cooldown && !bite.active);
   const locked = camouflage.needed && !camouflage.done;   // the tongue needs camouflage first
   $('bite').classList.toggle('locked', locked);
-  $('bite').title = locked ? 'Camouflage first: show the camera a colour' : 'Press together with your partner';
+  $('bite').title = locked ? 'Camouflage first: press RECOGNIZE' : 'Press together with your partner';
   renderColours();
 }
 
@@ -416,10 +389,6 @@ function drawTongue() {
          `<circle cx="${(x1 + 1.5).toFixed(1)}" cy="${y1 - 1.5}" r="1.6" fill="#fff" opacity=".6"/>`;
 }
 function drawDog() {
-  // the laptop sends the head angle ~10x a second; ease towards it so the turn looks smooth
-  headShown += (head - headShown) * 0.35;
-  if (Math.abs(head - headShown) < 0.3) headShown = head;
-  const turn = rad(headShown);
   const groundY = 144;   // where a front foot stands in the neutral pose (shoulder 42, knee 13)
   let s = `<line x1="0" y1="${groundY}" x2="320" y2="${groundY}" stroke="#3b424e" stroke-width="2"/>`;
   s += ['FR', 'BR'].map(drawLeg).join('');                                       // far legs first
@@ -427,33 +396,24 @@ function drawDog() {
   s += `<path d="M86 76 C 50 70, 30 90, 40 108 C 48 122, 70 116, 64 102 C 60 94, 50 98, 54 104" fill="none" stroke="var(--cham)" stroke-width="7" stroke-linecap="round"/>`;
   s += `<rect x="80" y="56" width="160" height="38" rx="18" fill="var(--cham)"/>`;
   s += `<path d="M96 57 L104 46 L112 57 L120 46 L128 57 L136 46 L144 57 L152 46 L160 57 L168 46 L176 57 L184 46 L192 57 L200 46 L208 57 L216 46 L224 57" fill="var(--cham-dark)"/>`;
-  // head with casque and big eye; when it turns we see it foreshortened (squashed sideways from the neck)
-  const squash = Math.max(0.12, Math.abs(Math.cos(turn)));
-  const facing = Math.cos(turn) < 0 ? -1 : 1;                  // past 90 degrees it points backwards
-  s += `<g transform="translate(234 72) scale(${(squash * facing).toFixed(3)} 1) translate(-234 -72)">`;
+  // head with casque and big eye
+  s += `<g>`;
   s += drawTongue();   // before the head, so it comes out of the mouth
   s += `<path d="M232 60 L262 36 L300 56 L300 74 L268 88 L234 88 Z" fill="var(--cham)"/>`;
   s += `<circle cx="276" cy="58" r="10" fill="var(--cham-dark)"/><circle cx="278" cy="57" r="5.5" fill="#14161a"/><circle cx="280" cy="55" r="1.8" fill="#fff"/>`;
   s += `<line x1="268" y1="74" x2="300" y2="68" stroke="#1f6e3b" stroke-width="2"/>`;
   s += `</g>`;
-  // top-view dial: grey arc = everything the head servo can reach, arrow = where it points now
-  const cx = 34, cy = 50, r = 20, lim = rad(120);
-  const pt = (a, rr) => `${(cx + Math.sin(a) * rr).toFixed(1)} ${(cy - Math.cos(a) * rr).toFixed(1)}`;
-  const active = bite.active || Math.abs(headShown) > 0.5;
-  s += `<path d="M ${pt(-lim, r)} A ${r} ${r} 0 1 1 ${pt(lim, r)}" fill="none" stroke="#3b424e" stroke-width="5" stroke-linecap="round"/>`;
-  s += `<line x1="${cx}" y1="${cy}" x2="${pt(turn, r).split(' ')[0]}" y2="${pt(turn, r).split(' ')[1]}" stroke="${active ? 'var(--tongue)' : 'var(--muted)'}" stroke-width="3" stroke-linecap="round"/>`;
-  s += `<circle cx="${cx}" cy="${cy}" r="4" fill="var(--cham)"/>`;
-  s += `<text x="${cx}" y="${cy + r + 14}" fill="var(--muted)" font-size="9" text-anchor="middle" font-family="system-ui">head ${Math.round(headShown)}°</text>`;
   s += ['FL', 'BL'].map(drawLeg).join('');                                       // near legs on top
   s += `<text x="160" y="22" fill="var(--muted)" font-size="11" text-anchor="middle" font-family="system-ui">`
      + `<tspan fill="var(--legA)">●</tspan> left legs   <tspan fill="var(--legB)">●</tspan> right legs   faded = partner</text>`;
   // camouflage status: what the players are waiting for before BITE works
   const note = bite.active ? null
     : camouflage.done ? ['Camouflaged! BITE is ready', 'var(--up)']
-    : camouflage.busy ? ['Camouflaging…', 'var(--text)']
-    : camouflage.needed ? ['Show the camera a colour', 'var(--muted)'] : null;
+    : !camouflage.needed ? null
+    : camouflage.camera ? ['Aim the camera, then press RECOGNIZE', 'var(--muted)']
+    : ['Start the camera to use RECOGNIZE', 'var(--muted)'];
   if (note) s += `<text x="160" y="40" fill="${note[1]}" font-size="11" font-weight="700" text-anchor="middle" font-family="system-ui">${note[0]}</text>`;
-  if (bite.active) s += `<text x="160" y="40" fill="var(--tongue)" font-size="14" font-weight="800" text-anchor="middle" font-family="system-ui">HEAD SWEEP!</text>`;
+  if (bite.active) s += `<text x="160" y="40" fill="var(--tongue)" font-size="14" font-weight="800" text-anchor="middle" font-family="system-ui">TONGUE!</text>`;
   $('dog').innerHTML = s;
   requestAnimationFrame(drawDog);
 }

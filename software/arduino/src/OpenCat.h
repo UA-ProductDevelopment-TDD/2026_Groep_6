@@ -547,6 +547,7 @@ int delayShort = 3;
 int delayStep = 1;
 int delayPrevious;
 int runDelay = delayMid;
+#define CHAMELEON_FRAME_DELAY 20  // extra ms per frame for the chameleon walk (kchmF/L/R, 2026 Groep 6): about twice as slow as other gaits
 
 #ifdef NYBBLE
 int8_t middleShift[] = {0, 15, 0, 0, -45, -45, -45, -45, 10, 10, -10, -10, -30, -30, 30, 30};

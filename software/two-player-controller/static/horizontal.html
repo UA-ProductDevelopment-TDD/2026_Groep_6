@@ -64,16 +64,42 @@
   .slider.active .thumb { box-shadow:0 0 0 8px color-mix(in srgb, var(--col) 30%, transparent); }
   .slider.lift.raised .thumb { background:var(--up); }
   .slider .val { font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  /* walking guide: a ghost thumb shows where to move this slider next */
+  .slider .ghost { position:absolute; left:50%; width:44px; height:44px; margin:-22px 0 0 -22px; border-radius:50%;
+    border:3px dashed var(--col); background:color-mix(in srgb, var(--col) 18%, transparent); pointer-events:none;
+    display:none; animation:ghost 1s ease-in-out infinite; transition:top .25s; }
+  .slider.todo .ghost { display:block; }
+  .slider.todo .name { color:var(--col); }
+  @keyframes ghost { 0%,100% { transform:scale(.9); opacity:.6 } 50% { transform:scale(1.08); opacity:1 } }
 
   #center { display:flex; flex-direction:column; align-items:center; gap:6px; min-height:0; min-width:0; }
   #view { flex:1; width:100%; min-height:0; background:var(--panel); border-radius:16px; position:relative; }
   #view svg { position:absolute; inset:0; width:100%; height:100%; }
+  /* the drawn chameleon takes the LED colour; its crest and eye are a darker shade of it */
+  #view { --cham-dark:color-mix(in srgb, var(--cham) 72%, #000); }
+
+  /* RECOGNIZE: the chameleon takes the colour the camera sees, along the bottom of the chameleon view */
+  #recognize { position:absolute; left:50%; bottom:8px; transform:translateX(-50%); z-index:1; display:flex; align-items:center;
+    gap:7px; padding:7px 16px 7px 12px; border-radius:999px; border:0; font-size:13px; font-weight:800; letter-spacing:1px;
+    color:#14161a; background:var(--cham); box-shadow:0 3px 0 var(--cham-dark), 0 5px 12px rgba(0,0,0,.4); cursor:pointer; }
+  #recognize svg { position:static; width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2.2; }
+  #recognize:active { transform:translateX(-50%) translateY(2px); box-shadow:0 1px 0 var(--cham-dark); }
+  #recognize.nocam { filter:grayscale(1) brightness(.6); }   /* no camera program is sending colours */
+  #toast { position:fixed; left:50%; top:14px; transform:translateX(-50%); background:var(--panel2); color:var(--text);
+    padding:8px 14px; border-radius:10px; font-size:13px; opacity:0; transition:opacity .2s; pointer-events:none; z-index:5; }
+  #toast.show { opacity:1; }
+  #guide { display:flex; align-items:center; gap:8px; width:100%; min-height:30px; }
+  #guideText { flex:1; font-size:13px; color:var(--muted); text-align:center; line-height:1.25; }
+  #guideText b { color:var(--text); }
+  #guideBtn { background:#333a45; color:var(--text); border:0; border-radius:8px; padding:6px 10px; font-size:12px; white-space:nowrap; }
+  #guideBtn.on { background:var(--cham); color:#0b0d10; font-weight:700; }
   #biteRow { display:flex; align-items:center; gap:14px; }
   #bite { width:92px; height:92px; border-radius:50%; border:0; font-size:20px; font-weight:900; letter-spacing:1px;
     color:#fff; background:radial-gradient(circle at 35% 30%, #ff7d9c, var(--tongue) 60%, #b02246);
     box-shadow:0 5px 0 #7a1630, 0 8px 18px rgba(0,0,0,.45); touch-action:none; transition:transform .05s, box-shadow .05s; }
   #bite.down { transform:translateY(4px); box-shadow:0 1px 0 #7a1630, 0 3px 8px rgba(0,0,0,.45); }
   #bite.cool { filter:grayscale(.7) brightness(.7); }
+  #bite.locked { filter:grayscale(1) brightness(.55); }   /* not camouflaged yet: the tongue can't strike */
   .lamp { display:flex; flex-direction:column; align-items:center; gap:3px; font-size:11px; color:var(--muted); width:58px; }
   .lamp i { width:16px; height:16px; border-radius:50%; background:#333a45; display:block; transition:background .1s; }
   .lamp.on i { background:var(--up); box-shadow:0 0 10px var(--up); }
@@ -87,11 +113,12 @@
 </head>
 <body>
 
+<div id="toast"></div>
 <div id="rotate"><div class="phone"></div><b>Turn your phone sideways</b><span style="color:var(--muted)">This controller works in landscape.</span></div>
 
 <section id="pick">
   <h1>Bittle Duo · Horizontal</h1>
-  <p>One of you steers the two front legs, the other the two back legs. Hit <b>BITE</b> together and the head sweeps all the way round (a servo test for the future tongue).</p>
+  <p>One of you steers the two front legs, the other the two back legs. Press <b>RECOGNIZE</b> so the chameleon takes the colour the camera sees, then hit <b>BITE</b> together and the tongue shoots out.</p>
   <div class="pair">
     <button data-role="front">FRONT LEGS<small id="cnt-front">free</small></button>
     <button data-role="back">BACK LEGS<small id="cnt-back">free</small></button>
@@ -116,7 +143,10 @@
       </div>
     </div>
     <div id="center">
-      <div id="view"><svg id="dog" viewBox="0 0 320 170" preserveAspectRatio="xMidYMid meet" aria-label="Side view of the chameleon Bittle"></svg></div>
+      <div id="view"><svg id="dog" viewBox="-20 0 360 170" preserveAspectRatio="xMidYMid meet" aria-label="Side view of the chameleon Bittle"></svg>
+        <button id="recognize" title="The chameleon takes the colour the camera sees now">
+          <svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3.2"/></svg>RECOGNIZE</button></div>
+      <div id="guide"><span id="guideText"></span><button id="guideBtn" class="on">Guide on</button></div>
       <div id="biteRow">
         <div class="lamp" id="lampMe"><i></i>you</div>
         <button id="bite">BITE</button>
@@ -148,8 +178,17 @@ const legs = { FL:{swing:0,lift:0}, FR:{swing:0,lift:0}, BL:{swing:0,lift:0}, BR
 // joint angles the robot gets, as [shoulder, knee], sent by the server (it owns the formula and --legs style)
 let angles = { FL:[42,13], FR:[42,13], BL:[48,12], BR:[48,12] };
 let role = null, ws = null, players = {}, bite = { pressed:[], active:false, cooldown:false };
-let head = 0, headShown = 0, biteHeld = false;   // head angle from the laptop, and the smoothed one we draw
+let biteHeld = false;
+// Chameleon colour [r, g, b] from the laptop (null = off). The camera program keeps sending the laptop what it
+// sees; when a player presses RECOGNIZE the chameleon takes that colour and BITE unlocks (camouflage.done).
+let colour = null, camouflage = { done:false, camera:false, needed:true };
+let tongueStart = null;   // when the drawn tongue started shooting out (performance.now()), null = in the mouth
 const dragging = {}, dirty = new Set();
+// When you moved one of your legs, the server's status can still show the old position for a moment (a status sent
+// because of your partner's move, before yours arrived). Ignore the server for your own legs for this long after a
+// change, or letting go of Lift could be undone and the foot would stay up.
+const ECHO_IGNORE_MS = 400, changedAt = {};
+const touched = name => { dirty.add(name); changedAt[name] = performance.now(); };
 const mine = name => role && ROLES[role].legs.includes(name);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const $ = id => document.getElementById(id);
@@ -166,13 +205,20 @@ function connect() {
                        setTimeout(connect, 1000); };
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
+    if (msg.type === 'toast') return toast(msg.text);
     if (msg.type !== 'status') return;
     players = msg.players || {};
     if (msg.roles) for (const r in ROLES) if (msg.roles[r]) ROLES[r].legs = msg.roles[r];
     if (msg.angles) angles = msg.angles;
-    if (msg.bite) bite = msg.bite;
-    if (typeof msg.head === 'number') head = msg.head;
-    for (const name in msg.legs) if (!mine(name) || !dragging[name]) legs[name] = msg.legs[name];
+    if (msg.bite) {
+      if (msg.bite.active && !bite.active) tongueStart = performance.now();   // BITE just fired: shoot the tongue
+      bite = msg.bite;
+    }
+    colour = msg.colour || null;
+    if (msg.camouflage) camouflage = msg.camouflage;
+    for (const name in msg.legs)
+      if (!mine(name) || (!dragging[name] && !dirty.has(name) && !(performance.now() - (changedAt[name] || -1e9) < ECHO_IGNORE_MS)))
+        legs[name] = msg.legs[name];
     render();
   };
 }
@@ -207,7 +253,10 @@ $('switch').onclick = () => {
   document.body.classList.remove('playing');
   try { document.exitFullscreen(); } catch (e) {}
 };
-$('reset').onclick = () => send({type:'reset'});
+$('reset').onclick = () => {   // the server puts all feet back; take its positions straight away
+  for (const n in changedAt) delete changedAt[n];
+  dirty.clear(); send({type:'reset'}); guideStep = 0; render();
+};
 
 // ---------- sliders: relative drag, the leg never jumps when you touch the track ----------
 document.querySelectorAll('.leg').forEach(panel => {
@@ -232,12 +281,12 @@ document.querySelectorAll('.leg').forEach(panel => {
       const delta = (start.y - e.clientY) / usable;        // up is positive
       if (isLift) leg.lift = clamp(start.value + delta, 0, 1);
       else leg.swing = clamp(start.value + delta * 2, -1, 1);
-      dirty.add(start.leg); render();
+      touched(start.leg); render();
     });
     const end = () => {
       if (!start) return;
       dragging[start.leg]--;
-      if (isLift && LIFT_SPRINGS_BACK) { legs[start.leg].lift = 0; dirty.add(start.leg); }
+      if (isLift && LIFT_SPRINGS_BACK) { legs[start.leg].lift = 0; touched(start.leg); }
       start = null; slider.classList.remove('active');
       if (!panel.querySelector('.slider.active')) panel.classList.remove('busy');
       render();
@@ -246,6 +295,55 @@ document.querySelectorAll('.leg').forEach(panel => {
     track.addEventListener('pointercancel', end);
   });
 });
+
+// ---------- walking guide: ghost thumbs show where to move your sliders to walk ----------
+// Each player follows their own steps, so nobody waits for the partner: the faster you follow, the faster it walks.
+// Per player: step the first leg (lift, swing forward, put down), then the second leg, then push both legs back,
+// which moves the body forward. The front player starts with the left front leg and the back player with the
+// right back leg, so when you keep pace the legs in the air are diagonal partners, like in a trot. Every other
+// round the other leg goes first, so the dog walks straight (tested in Bittle Studio: 34-62 cm in 25 s, never fell).
+const GUIDE_FORWARD = 0.6;    // swing target when a leg reaches forward (-1 = all the way back, 1 = all the way forward)
+const GUIDE_BACK = -0.6;      // swing target when both legs push back
+const GUIDE_LIFT = 0.6;       // the Lift slider counts as "up" from here (0..1)
+let guideOn = true, guideStep = 0;   // steps done since the start; 7 steps make one round
+document.querySelectorAll('.slider .track').forEach(track => {
+  const g = document.createElement('div'); g.className = 'ghost'; track.insertBefore(g, track.querySelector('.thumb'));
+});
+function guideSteps(round) {
+  if (!role) return [];
+  const [left, right] = ROLES[role].legs;            // slot 0 = left-hand panel, slot 1 = right-hand panel
+  let [first, second] = role === 'front' ? [left, right] : [right, left];
+  if (round % 2) [first, second] = [second, first];
+  const leg = n => `<b>${LEG_NAMES[n].toLowerCase()}</b>`;
+  const stepLeg = n => [
+    { text:`Lift the ${leg(n)} leg`, targets:[[n, 'lift', 1]] },
+    { text:`Keep it up and swing the ${leg(n)} leg <b>forward</b>`, targets:[[n, 'lift', 1], [n, 'swing', GUIDE_FORWARD]] },
+    { text:`Let go of Lift: the ${leg(n)} foot goes down`, targets:[[n, 'lift', 0]] },
+  ];
+  return [...stepLeg(first), ...stepLeg(second),
+    { text:'Push <b>both</b> legs back: the body moves forward', targets:[[first, 'swing', GUIDE_BACK], [second, 'swing', GUIDE_BACK]] }];
+}
+function targetReached([name, kind, value]) {
+  const v = legs[name][kind];
+  if (kind === 'lift') return value > 0 ? v >= GUIDE_LIFT : v <= 0.1;
+  return value > 0 ? v >= value - 0.12 : v <= value + 0.12;
+}
+const GUIDE_STEPS = 7;
+const currentStep = () => guideSteps(Math.floor(guideStep / GUIDE_STEPS))[guideStep % GUIDE_STEPS];
+function updateGuide() {   // called from render(): moves on as soon as every target of the step is reached
+  if (!guideOn || !role) return null;
+  for (let n = 0; n < GUIDE_STEPS && currentStep().targets.every(targetReached); n++) {
+    guideStep++;
+    if (navigator.vibrate) navigator.vibrate(12);
+  }
+  return currentStep();
+}
+$('guideBtn').onclick = () => {
+  guideOn = !guideOn;
+  $('guideBtn').classList.toggle('on', guideOn);
+  $('guideBtn').textContent = guideOn ? 'Guide on' : 'Guide off';
+  render();
+};
 
 // ---------- BITE: fires only when both players press together ----------
 function setBite(down) {
@@ -260,6 +358,20 @@ $('bite').addEventListener('pointerup', () => setBite(false));
 $('bite').addEventListener('pointercancel', () => setBite(false));
 $('bite').addEventListener('contextmenu', e => e.preventDefault());
 
+// ---------- chameleon colour: RECOGNIZE takes the colour the camera sees ----------
+const rgbCss = rgb => `rgb(${rgb.join(',')})`;
+$('recognize').onclick = () => send({type:'recognize'});
+let toastTimer = null;
+function toast(text) {
+  $('toast').textContent = text; $('toast').classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2200);
+}
+function renderColours() {
+  if (colour) $('view').style.setProperty('--cham', rgbCss(colour));
+  else $('view').style.removeProperty('--cham');            // LEDs off: the usual green
+  $('recognize').classList.toggle('nocam', !camouflage.camera);
+}
+
 // send leg updates at most ~20 times a second
 setInterval(() => {
   for (const name of dirty) send({type:'leg', leg:name, ...legs[name]});
@@ -272,6 +384,8 @@ function render() {
     return;
   }
   const partner = ROLES[role].partner;
+  const step = updateGuide();
+  $('guideText').innerHTML = step ? step.text : 'Move the sliders freely';
   $('info').textContent = players[partner] ? `${ROLES[partner].name} player is here` : `Waiting for ${ROLES[partner].name}…`;
   document.querySelectorAll('.leg').forEach(panel => {
     const name = ROLES[role].legs[panel.dataset.slot];
@@ -289,12 +403,22 @@ function render() {
       fill.style.top = Math.min(y, ref) + 'px';
       fill.style.height = Math.abs(ref - y) + 'px';
       slider.classList.toggle('raised', isLift && leg.lift > 0.05);
+      const target = step && step.targets.find(([n, kind]) => n === name && kind === (isLift ? 'lift' : 'swing'));
+      slider.classList.toggle('todo', !!target && !targetReached(target));
+      if (target) {
+        const goal = isLift ? target[2] : (target[2] + 1) / 2;
+        slider.querySelector('.ghost').style.top = (22 + usable * (1 - goal)) + 'px';
+      }
       slider.querySelector('.val').textContent = isLift ? `knee ${kn}°` : `shoulder ${sh}°`;
     });
   });
   $('lampMe').classList.toggle('on', biteHeld);
   $('lampThem').classList.toggle('on', bite.pressed.includes(partner));
   $('bite').classList.toggle('cool', bite.cooldown && !bite.active);
+  const locked = camouflage.needed && !camouflage.done;   // the tongue needs camouflage first
+  $('bite').classList.toggle('locked', locked);
+  $('bite').title = locked ? 'Camouflage first: press RECOGNIZE' : 'Press together with your partner';
+  renderColours();
 }
 
 // ---------- live side view of the chameleon Bittle (head on the right) ----------
@@ -326,38 +450,50 @@ function drawLeg(name) {
     <circle cx="${p.fx}" cy="${p.fy}" r="${w/2+2}" fill="${lifted ? 'var(--up)' : col}"/>
   </g>`;
 }
+// The tongue shoots out fast when BITE fires, stays out a moment, and is pulled back in.
+const TONGUE = { out:0.12, hold:0.45, back:0.8, length:36 };   // seconds since the bite, and length in drawing units
+function tongueOut(t) {   // 0 = in the mouth, 1 = all the way out
+  if (t < TONGUE.out) return 1 - (1 - t / TONGUE.out) ** 3;           // fast out, slowing at the end
+  if (t < TONGUE.hold) return 1;
+  if (t < TONGUE.back) return 1 - (t - TONGUE.hold) / (TONGUE.back - TONGUE.hold);
+  return 0;
+}
+function drawTongue() {
+  if (tongueStart === null) return '';
+  const t = (performance.now() - tongueStart) / 1000;
+  if (t >= TONGUE.back) { tongueStart = null; return ''; }
+  const x0 = 292, y0 = 71;                                  // the mouth, near the tip of the snout
+  const x1 = x0 + 6 + TONGUE.length * tongueOut(t), y1 = 73;
+  return `<line x1="${x0}" y1="${y0}" x2="${x1.toFixed(1)}" y2="${y1}" stroke="var(--tongue)" stroke-width="5" stroke-linecap="round"/>` +
+         `<circle cx="${x1.toFixed(1)}" cy="${y1}" r="6.5" fill="var(--tongue)"/>` +              // the sticky tip
+         `<circle cx="${(x1 + 1.5).toFixed(1)}" cy="${y1 - 1.5}" r="1.6" fill="#fff" opacity=".6"/>`;
+}
 function drawDog() {
-  // the laptop sends the head angle ~10x a second; ease towards it so the turn looks smooth
-  headShown += (head - headShown) * 0.35;
-  if (Math.abs(head - headShown) < 0.3) headShown = head;
-  const turn = rad(headShown);
   const groundY = 144;   // where a front foot stands in the neutral pose (shoulder 42, knee 13)
   let s = `<line x1="0" y1="${groundY}" x2="320" y2="${groundY}" stroke="#3b424e" stroke-width="2"/>`;
   s += ['FR', 'BR'].map(drawLeg).join('');                                       // far legs first
   // tail curl, body, crest
   s += `<path d="M86 76 C 50 70, 30 90, 40 108 C 48 122, 70 116, 64 102 C 60 94, 50 98, 54 104" fill="none" stroke="var(--cham)" stroke-width="7" stroke-linecap="round"/>`;
   s += `<rect x="80" y="56" width="160" height="38" rx="18" fill="var(--cham)"/>`;
-  s += `<path d="M96 57 L104 46 L112 57 L120 46 L128 57 L136 46 L144 57 L152 46 L160 57 L168 46 L176 57 L184 46 L192 57 L200 46 L208 57 L216 46 L224 57" fill="#2f9a54"/>`;
-  // head with casque and big eye; when it turns we see it foreshortened (squashed sideways from the neck)
-  const squash = Math.max(0.12, Math.abs(Math.cos(turn)));
-  const facing = Math.cos(turn) < 0 ? -1 : 1;                  // past 90 degrees it points backwards
-  s += `<g transform="translate(234 72) scale(${(squash * facing).toFixed(3)} 1) translate(-234 -72)">`;
+  s += `<path d="M96 57 L104 46 L112 57 L120 46 L128 57 L136 46 L144 57 L152 46 L160 57 L168 46 L176 57 L184 46 L192 57 L200 46 L208 57 L216 46 L224 57" fill="var(--cham-dark)"/>`;
+  // head with casque and big eye
+  s += `<g>`;
+  s += drawTongue();   // before the head, so it comes out of the mouth
   s += `<path d="M232 60 L262 36 L300 56 L300 74 L268 88 L234 88 Z" fill="var(--cham)"/>`;
-  s += `<circle cx="276" cy="58" r="10" fill="#2f9a54"/><circle cx="278" cy="57" r="5.5" fill="#14161a"/><circle cx="280" cy="55" r="1.8" fill="#fff"/>`;
+  s += `<circle cx="276" cy="58" r="10" fill="var(--cham-dark)"/><circle cx="278" cy="57" r="5.5" fill="#14161a"/><circle cx="280" cy="55" r="1.8" fill="#fff"/>`;
   s += `<line x1="268" y1="74" x2="300" y2="68" stroke="#1f6e3b" stroke-width="2"/>`;
   s += `</g>`;
-  // top-view dial: grey arc = everything the head servo can reach, arrow = where it points now
-  const cx = 34, cy = 50, r = 20, lim = rad(120);
-  const pt = (a, rr) => `${(cx + Math.sin(a) * rr).toFixed(1)} ${(cy - Math.cos(a) * rr).toFixed(1)}`;
-  const active = bite.active || Math.abs(headShown) > 0.5;
-  s += `<path d="M ${pt(-lim, r)} A ${r} ${r} 0 1 1 ${pt(lim, r)}" fill="none" stroke="#3b424e" stroke-width="5" stroke-linecap="round"/>`;
-  s += `<line x1="${cx}" y1="${cy}" x2="${pt(turn, r).split(' ')[0]}" y2="${pt(turn, r).split(' ')[1]}" stroke="${active ? 'var(--tongue)' : 'var(--muted)'}" stroke-width="3" stroke-linecap="round"/>`;
-  s += `<circle cx="${cx}" cy="${cy}" r="4" fill="var(--cham)"/>`;
-  s += `<text x="${cx}" y="${cy + r + 14}" fill="var(--muted)" font-size="9" text-anchor="middle" font-family="system-ui">head ${Math.round(headShown)}°</text>`;
   s += ['FL', 'BL'].map(drawLeg).join('');                                       // near legs on top
   s += `<text x="160" y="22" fill="var(--muted)" font-size="11" text-anchor="middle" font-family="system-ui">`
      + `<tspan fill="var(--legA)">●</tspan> left legs   <tspan fill="var(--legB)">●</tspan> right legs   faded = partner</text>`;
-  if (bite.active) s += `<text x="160" y="40" fill="var(--tongue)" font-size="14" font-weight="800" text-anchor="middle" font-family="system-ui">HEAD SWEEP!</text>`;
+  // camouflage status: what the players are waiting for before BITE works
+  const note = bite.active ? null
+    : camouflage.done ? ['Camouflaged! BITE is ready', 'var(--up)']
+    : !camouflage.needed ? null
+    : camouflage.camera ? ['Aim the camera, then press RECOGNIZE', 'var(--muted)']
+    : ['Start the camera to use RECOGNIZE', 'var(--muted)'];
+  if (note) s += `<text x="160" y="40" fill="${note[1]}" font-size="11" font-weight="700" text-anchor="middle" font-family="system-ui">${note[0]}</text>`;
+  if (bite.active) s += `<text x="160" y="40" fill="var(--tongue)" font-size="14" font-weight="800" text-anchor="middle" font-family="system-ui">TONGUE!</text>`;
   $('dog').innerHTML = s;
   requestAnimationFrame(drawDog);
 }

@@ -33,8 +33,8 @@
 #define CHAMELEON_LED_BRIGHTNESS 26 // 0-255, 26 = 10%
 #define CHAMELEON_TONGUE          // our chameleon tongue servo, steered with the serial command "y" (see src/chameleonTongue.h)
 #define TONGUE_JOINT 1            // servo header of the tongue: 1 = socket 14 (GPIO 14, our tongue), 2 = socket 5. Not a Grove port!
-#define TONGUE_IN_ANGLE 130       // SG90 angle (0-180) with the tongue in (not biting). "y 130" goes there too
-#define TONGUE_OUT_ANGLE 90        // SG90 angle (0-180) with the tongue out (biting). "y 90" goes there too
+#define TONGUE_IN_ANGLE 160       // SG90 angle (0-180) with the tongue in (not biting). "y 160" goes there too
+#define TONGUE_OUT_ANGLE 120        // SG90 angle (0-180) with the tongue out (biting). "y 120" goes there too
 #include "src/OpenCat.h"
 
 // Set Arduino loop task stack size to 16KB (default is 8KB) for debugging

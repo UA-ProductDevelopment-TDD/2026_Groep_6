@@ -36,6 +36,7 @@ Close the Arduino Serial Monitor first, and don't connect Bittle Studio itself t
 """
 import argparse
 import colorsys
+import http.client
 import json
 import sys
 import time
@@ -118,27 +119,32 @@ class Esp32Camera:
     fresh JPEG from http://<ip>/capture. Webcam settings (exposure, white balance lock) don't apply: the ESP32
     camera keeps its own automatic exposure; this script's white balance still corrects the colour."""
 
-    def __init__(self, url, timeout=3.0):
-        self.url = url.rstrip('/')
+    def __init__(self, url, timeout=3.0, tries=5):
+        self.url = url.strip().rstrip('/')
         if not self.url.startswith('http'):
             self.url = 'http://' + self.url
         self.timeout = timeout
+        self.tries = tries  # WiFi hiccup: try a few times before giving up
         self.failures = 0
+        # talk to the camera directly, never through a proxy set up in Windows
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def read(self):
-        for _ in range(5):  # WiFi hiccup: try a few times before giving up
+        for attempt in range(self.tries):
             try:
-                with urllib.request.urlopen(self.url + '/capture', timeout=self.timeout) as resp:
-                    data = np.frombuffer(resp.read(), np.uint8)
-                frame = cv2.imdecode(data, cv2.IMREAD_COLOR)
-                if frame is not None:
-                    self.failures = 0
-                    return True, frame
-            except OSError as error:
+                with self.opener.open(self.url + '/capture', timeout=self.timeout) as resp:
+                    frame = cv2.imdecode(np.frombuffer(resp.read(), np.uint8), cv2.IMREAD_COLOR)
+                if frame is None:
+                    raise ValueError('the answer is not a photo')
+                self.failures = 0
+                return True, frame
+            except (OSError, ValueError, http.client.HTTPException, cv2.error) as error:
                 self.failures += 1
                 if self.failures in (1, 10) or self.failures % 50 == 0:
-                    print('ESP32 camera not reachable (%s). Same WiFi as the laptop? Still running?' % error)
-            time.sleep(.2)
+                    print('ESP32 camera not reachable at %s (%s). Same WiFi as the laptop? Still running?'
+                          % (self.url, error))
+            if attempt + 1 < self.tries:
+                time.sleep(.2)
         return False, None
 
     def set(self, prop, value):
@@ -422,6 +428,15 @@ def led_colour(rgb, white=255.0, follow_brightness=True, boost=SATURATION_BOOST,
     return tuple(int(round(255 * k * (c - w))) for k, c in zip(balance, linear)) + (int(round(255 * w)),)
 
 
+def measure(frame, balance, follow_brightness=True, boost=SATURATION_BOOST, led_balance=LED_BALANCE, brightness=1.0):
+    """One measurement: the object's colour in the middle square (R, G, B) and the LED colour for it (R, G, B, W).
+    Also updates the white balance for the next measurement. Used here and by the two-player server
+    (software/two-player-controller/esp32_camera.py), so both measure the colour in exactly the same way."""
+    rgb = object_colour(frame, balance)
+    balance.update(frame, rgb)  # for the next measurement
+    return rgb, led_colour(rgb, balance.white, follow_brightness, boost, led_balance, brightness=brightness)
+
+
 def preview(led):
     """RGBW -> RGB, for the colour square in the window and for Bittle Studio (which has no white LED)."""
     return tuple(min(255, c + led[3]) for c in led[:3])
@@ -564,9 +579,7 @@ def main():
                     lock_camera(camera, 1.5)
                     watch.reset(scene_brightness(camera))
                     continue
-                rgb = object_colour(frame, balance)
-                balance.update(frame, rgb)  # for the next measurement
-                led = led_colour(rgb, balance.white, follow, boost, args.led_balance, brightness=args.brightness)
+                rgb, led = measure(frame, balance, follow, boost, args.led_balance, args.brightness)
                 if args.server:  # every measurement, so the server always has the colour of right now
                     send_to_server(args.server, led)
                 if sent is None or sum(abs(a - b) for a, b in zip(led, sent)) >= MIN_CHANGE:

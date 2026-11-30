@@ -2,103 +2,93 @@
 
 The XIAO ESP32-S3 Sense camera (the Arduino example CameraWebServer, or hardware/xiao-color-camera) gives one
 JPEG photo on http://<camera IP>/capture. The server fetches a photo a few times per second, measures the colour
-in the middle (the same way as software/chameleon-photo/webcam_to_leds.py) and remembers it as "the colour the
-camera sees". When a player presses RECOGNIZE, the chameleon takes that colour.
+in the middle and remembers it as "the colour the camera sees". When a player presses RECOGNIZE, the chameleon
+takes that colour. Fetching and measuring is the code of software/chameleon-photo/webcam_to_leds.py
+(Esp32Camera and measure), so the server and the webcam program see exactly the same colour.
 
-Where is the camera? The camera sketch gives itself a fixed IP that ends in .211 (STATIC_IP_LAST in the sketch),
-on the same network as the laptop. So with the laptop on the phone hotspot 192.168.236.x, the camera is
-192.168.236.211. The server tries <laptop network>.211 by itself; --camera URL picks another address.
+Where is the camera? The camera gives itself a fixed IP that ends in .211 (STATIC_IP_LAST in
+hardware/xiao-color-camera/static_ip.h), on the same network as the laptop. So with the laptop on the phone hotspot
+192.168.236.x, the camera is 192.168.236.211. The server tries <laptop network>.211 by itself, and
+http://bittle-cam.local (the name hardware/xiao-color-camera gives itself). --camera URL picks another address.
 
-Needs:  pip install opencv-python numpy pillow   (also in requirements.txt)
+Needs:  pip install -r requirements.txt   (opencv-python, numpy, pillow, pyserial)
 """
 
 import asyncio
 import sys
-import urllib.request
 from pathlib import Path
 
-CAMERA_LAST_NUMBER = 211  # the camera's fixed IP ends in this number (STATIC_IP_LAST in the camera sketch)
+CAMERA_LAST_NUMBER = 211  # the camera's fixed IP ends in this number (STATIC_IP_LAST in static_ip.h, a test checks it)
+CAMERA_NAME_URL = "http://bittle-cam.local"  # hardware/xiao-color-camera also answers here (mDNS)
 MEASURE_EVERY_S = 0.3     # time between colour measurements
 RETRY_AFTER_S = 2.0       # camera not reachable: try again after this long
 TIMEOUT_S = 3.0           # one photo may take this long over WiFi
 
 
 def default_urls(laptop_ips):
-    """http://a.b.c.211 for every network the laptop is on (normally just the phone hotspot)."""
+    """http://a.b.c.211 for every network the laptop is on (normally just the phone hotspot), then the camera's name."""
     urls = []
     for ip in laptop_ips:
         parts = ip.split(".")
         if len(parts) == 4 and not ip.startswith("127."):
             urls.append("http://" + ".".join(parts[:3] + [str(CAMERA_LAST_NUMBER)]))
-    return urls
+    return urls + [CAMERA_NAME_URL]
 
 
-def clean_url(url):
-    url = url.strip().rstrip("/")
-    return url if url.startswith("http") else "http://" + url
+def look(camera, balance, webcam):
+    """One photo from the camera -> the colour for the chameleon as [r, g, b] (0-255), or None if no photo."""
+    ok, frame = camera.read()
+    if not ok:
+        return None
+    if not balance.measured:
+        balance.update(frame)  # first white balance: from the whole picture, like webcam_to_leds.py
+    rgb, led = webcam.measure(frame, balance)
+    return list(webcam.preview(led))
 
 
-class CameraColour:
-    """Fetches one photo from the camera and returns the colour in the middle, as [r, g, b] (0-255)."""
-
-    def __init__(self):
-        # The colour code lives next to the webcam program, so both measure the colour in exactly the same way.
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "chameleon-photo"))
-        import cv2
-        import numpy as np
-        import webcam_to_leds
-
-        self.cv2, self.np, self.tools = cv2, np, webcam_to_leds
-        self.balance = webcam_to_leds.WhiteBalance()
-        # talk to the camera directly, never through a proxy set up in Windows
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-    def photo(self, url):
-        with self.opener.open(url + "/capture", timeout=TIMEOUT_S) as reply:
-            data = reply.read()
-        frame = self.cv2.imdecode(self.np.frombuffer(data, self.np.uint8), self.cv2.IMREAD_COLOR)
-        if frame is None:
-            raise OSError("the camera did not send a photo")
-        return frame
-
-    def measure(self, url):
-        frame = self.photo(url)
-        tools = self.tools
-        if not self.balance.measured:
-            self.balance.update(frame)  # first white balance: from the whole picture
-        rgb = tools.object_colour(frame, self.balance)
-        self.balance.update(frame, rgb)  # for the next measurement
-        led = tools.led_colour(rgb, self.balance.white)
-        return list(tools.preview(led))
-
-
-async def camera_loop(game, urls):
-    """Keeps game.seen up to date with the colour the camera sees. Runs next to the robot loop, forever."""
+async def camera_loop(report, urls=None, find_urls=None):
+    """Keeps reporting the colour the camera sees: `await report(rgb)`. Runs next to the robot loop, forever.
+    urls: fixed addresses (--camera). Otherwise find_urls() gives the addresses to try; it is asked again every
+    time the camera is not found, so a laptop that joins the hotspot after starting the server still finds it."""
     try:
-        camera = CameraColour()
+        # the colour code lives next to the webcam program
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "chameleon-photo"))
+        import webcam_to_leds as webcam
     except ImportError as error:
         print(f"Camera off: {error}. Install it once with:  pip install -r requirements.txt")
         return
-    urls = [clean_url(url) for url in urls]
-    url, failures = None, 0
-    print("Camera: looking for it at " + " or ".join(u + "/capture" for u in urls))
+    balance = webcam.WhiteBalance()
+    cameras = {}  # url -> Esp32Camera; each remembers its own failures, so it doesn't print every try
+    found, searched = None, None
     while True:
-        for candidate in ([url] if url else urls):
-            try:
-                rgb = await asyncio.to_thread(camera.measure, candidate)
-            except (OSError, ValueError) as error:
-                failures += 1
-                if failures == 1 or failures % 30 == 0:
-                    print(f"Camera not reachable at {candidate} ({error}). Is it on, and on the same hotspot "
-                          "as this laptop? Open that address in a browser to check.")
+        try:
+            if found:
+                candidates = [found]
+            else:
+                candidates = [cameras.setdefault(url, webcam.Esp32Camera(url, TIMEOUT_S, tries=1))
+                              for url in (urls or find_urls())]
+                names = [camera.url for camera in candidates]
+                if names != searched:
+                    print("Camera: looking for it at " + (" or ".join(n + "/capture" for n in names) or
+                                                          "(nowhere: is this laptop on the hotspot?)"))
+                    searched = names
+            for camera in candidates:
+                rgb = await asyncio.to_thread(look, camera, balance, webcam)
+                if rgb is not None:
+                    break
+            else:
+                if found:
+                    print(f"Camera lost at {found.url}, looking for it again.")
+                found = None
+                await asyncio.sleep(RETRY_AFTER_S)
                 continue
-            if url != candidate or failures:
-                print(f"Camera connected: {candidate}")
-            url, failures = candidate, 0
-            game.camera_colour(rgb)
-            break
-        else:
-            url = None  # lost it: look at all addresses again
+            if found is not camera:
+                print(f"Camera connected: {camera.url}")
+                found = camera
+            await report(rgb)
+        except Exception as error:  # never stop without a word: the game goes on, the camera tries again
+            print(f"Camera problem: {error!r}. Trying again.")
+            found = None
             await asyncio.sleep(RETRY_AFTER_S)
             continue
         await asyncio.sleep(MEASURE_EVERY_S)

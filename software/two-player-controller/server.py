@@ -68,10 +68,11 @@ BITE_WINDOW_S = 0.5    # how close together the two presses must be
 BITE_COOLDOWN_S = 1.0  # rest time after the tongue before BITE works again
 
 # Chameleon colour. The ESP32 camera (esp32_camera.py, built in) or a camera program
-# (webcam_to_leds.py --server, via POST /api/colour) keeps giving the colour it sees. Nothing happens with it until a player presses RECOGNIZE: then the
-# chameleon takes the colour the camera sees at that moment. The server sends "v r g b" to the
-# Bittle (the chameleon LED command in the firmware, src/chameleonLed.h), the chameleon on the
-# phones takes the colour, and BITE (the tongue) unlocks.
+# (webcam_to_leds.py --server, via POST /api/colour) keeps giving the colour it sees.
+# Nothing happens with it until a player presses RECOGNIZE: then the chameleon takes the colour
+# the camera sees at that moment. The server sends "v r g b" to the Bittle (the chameleon LED
+# command in the firmware, src/chameleonLed.h), the chameleon on the phones takes the colour,
+# and BITE (the tongue) unlocks.
 CHAMELEON_COMMAND = "v"
 CAMERA_TIMEOUT_S = 5.0        # a camera colour older than this counts as "no camera"
 BITE_NEEDS_CAMOUFLAGE = True  # False: BITE works without RECOGNIZE first
@@ -175,6 +176,7 @@ class Game:
         self.seen = None        # the colour the camera sees right now
         self.seen_at = -99.0    # when the camera last sent it
         self.camouflaged = False  # RECOGNIZE took a camera colour: BITE is unlocked
+        self.camera_task = None   # the built-in ESP32 camera (esp32_camera.camera_loop), None = off
 
     def camera_colour(self, rgb):
         """The camera sees rgb ([r, g, b] 0-255, or None for no colour). Only remembered: RECOGNIZE uses it."""
@@ -510,6 +512,15 @@ async def websocket(request):
     return ws
 
 
+async def camera_seen(game, rgb):
+    """A camera (built in, or a program via /api/colour) sees rgb. When the camera was off until now,
+    the phones are told, so RECOGNIZE stops being grey."""
+    camera_was_on = game.camera_on()
+    game.camera_colour(rgb)
+    if not camera_was_on:
+        await broadcast(game)
+
+
 async def api_colour(request):
     """The camera program sends the colour it sees here, as JSON: {"rgb": [r, g, b]} (0-255),
     or {"rgb": null} when it sees no colour. Send it as often as you like (at least every few seconds):
@@ -519,13 +530,11 @@ async def api_colour(request):
         rgb = (await request.json()).get("rgb")
         if rgb is not None and not (isinstance(rgb, list) and len(rgb) == 3):
             raise ValueError
-        camera_was_on = game.camera_on()
-        game.camera_colour(rgb)
+        rgb = clean_rgb(rgb)
     except (ValueError, TypeError, AttributeError):
         return web.json_response({"ok": False, "error": 'send JSON like {"rgb": [255, 0, 0]} or {"rgb": null}'},
                                  status=400)
-    if not camera_was_on:
-        await broadcast(game)  # the phones show that the camera is there, so RECOGNIZE can be used
+    await camera_seen(game, rgb)
     return web.json_response({"ok": True, "seen": game.seen, "colour": game.colour, "camouflaged": game.camouflaged})
 
 
@@ -587,10 +596,11 @@ async def main():
     link.add_argument("--ble", nargs="?", const="", metavar="NAME", help="connect over Bluetooth (optionally part of the robot's name)")
     link.add_argument("--studio", nargs="?", const="http://127.0.0.1:8765", metavar="URL", help="drive the simulated Bittle in Bittle Studio")
     link.add_argument("--dry-run", action="store_true", help="no robot, print the commands")
-    parser.add_argument("--camera", metavar="URL", action="append",
+    camera = parser.add_mutually_exclusive_group()
+    camera.add_argument("--camera", metavar="URL", action="append",
                         help="address of the ESP32 camera, e.g. http://192.168.236.211 "
-                             "(default: this laptop's network, ending in .211)")
-    parser.add_argument("--no-camera", action="store_true",
+                             "(default: this laptop's network ending in .211, then http://bittle-cam.local)")
+    camera.add_argument("--no-camera", action="store_true",
                         help="don't use the ESP32 camera (e.g. when webcam_to_leds.py --server sends the colour)")
     parser.add_argument("--port", type=int, default=8080, help="web server port (default 8080)")
     parser.add_argument("--legs", choices=sorted(LEG_STYLES), default="simple",
@@ -611,9 +621,12 @@ async def main():
 
     game = Game(legs=args.legs)
     print(f"Leg movement: {args.legs}")
-    if not args.no_camera:
+    if args.no_camera:
+        print(f"Camera: send the colour to http://localhost:{args.port}/api/colour")
+    else:
         # keep a reference to the task, so it keeps running next to the robot loop
-        game.camera_task = asyncio.create_task(camera_loop(game, args.camera or default_urls(local_ips())))
+        game.camera_task = asyncio.create_task(camera_loop(
+            lambda rgb: camera_seen(game, rgb), args.camera, find_urls=lambda: default_urls(local_ips())))
     runner = web.AppRunner(make_app(game))
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", args.port).start()

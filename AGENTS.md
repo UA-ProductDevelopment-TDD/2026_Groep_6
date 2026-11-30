@@ -24,6 +24,12 @@ Most team members are new to Git and use GitHub Desktop. Keep explanations simpl
 ## Git
 
 - Don't commit, push or open PRs unless the user asks. Michael (git manager) reviews and merges every PR.
+- **Start every branch from an up-to-date `main`** (fetch and pull first). Don't start from a teammate's branch that isn't merged yet:
+  your PR then carries their unreviewed work along and conflicts once theirs is merged. If you need their work, wait for their PR, or ask Michael.
+- **Only merge `main` into your branch, never another feature branch.** Before opening a PR, and whenever `main` changed files you touch
+  (especially when folders were moved), update your branch from `main` (GitHub Desktop: **Branch → Update from main**) and run the tests again.
+- **Open the PR as soon as the branch is pushed** (a draft PR is fine), so the team sees what is in progress and nobody changes the same files unknowingly.
+- **Keep line endings and formatting as they are.** Don't reformat or re-save whole files: a small change that rewrites every line hides the real change and causes conflicts.
 - When opening a PR, fill in the template in `.github/pull_request_template.md` (description, part, checklist).
 - On a merge conflict or anything unexpected: stop and tell the user to ask Michael. Don't force-push or rewrite history.
 
@@ -33,6 +39,7 @@ Most team members are new to Git and use GitHub Desktop. Keep explanations simpl
 |---|---|---|
 | `hardware/` | Firmware/Arduino sketches (one sub-folder each), wiring, CAD exports | Hardware pair |
 | `software/` | Code that controls the Bittle; see `software/INSTRUCTIES.md` | Software pair |
+| `software/arduino/OpenCatEsp32/` | Bittle firmware (OpenCat for ESP32), code in `src/`. Moved here from `software/arduino/src/` | Software pair |
 | `software/bittle-studio/` | 3D simulator + web UI; read `docs/developer-guide.md` before changing it | Software pair |
 | `software/two-player-controller/` | Server + phone page to drive the dog with two phones | Software pair |
 | `ui/` | Interface code and design exports | UI pair |

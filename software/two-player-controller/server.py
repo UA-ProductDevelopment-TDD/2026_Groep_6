@@ -9,6 +9,8 @@ Run:  python server.py --serial COM5      (USB cable)
       python server.py --ble               (Bluetooth, finds the Bittle itself)
       python server.py --studio            (the simulated Bittle in Bittle Studio)
       python server.py --dry-run           (no robot, just prints the commands)
+The ESP32 camera (chameleon colour) is built in: the server finds it by itself at <hotspot>.211.
+Use --camera URL for another address, or --no-camera to switch it off.
 Add --legs natural to try the natural leg movement (see README).
 
 The landscape page with sliders and the BITE button is at /horizontal.
@@ -24,6 +26,8 @@ from bisect import bisect_left
 from pathlib import Path
 
 from aiohttp import web, WSMsgType
+
+from esp32_camera import camera_loop, default_urls
 
 # --------------------------------------------------------------------------
 # Tuning. Angles are in degrees, as the OpenCat firmware uses them.
@@ -63,8 +67,8 @@ BITE_EXTRA_COMMANDS = []  # extra commands sent when the bite starts, e.g. ["b 2
 BITE_WINDOW_S = 0.5    # how close together the two presses must be
 BITE_COOLDOWN_S = 1.0  # rest time after the tongue before BITE works again
 
-# Chameleon colour. A camera program (webcam_to_leds.py --server) keeps sending the colour it
-# sees to POST /api/colour. Nothing happens with it until a player presses RECOGNIZE: then the
+# Chameleon colour. The ESP32 camera (esp32_camera.py, built in) or a camera program
+# (webcam_to_leds.py --server, via POST /api/colour) keeps giving the colour it sees. Nothing happens with it until a player presses RECOGNIZE: then the
 # chameleon takes the colour the camera sees at that moment. The server sends "v r g b" to the
 # Bittle (the chameleon LED command in the firmware, src/chameleonLed.h), the chameleon on the
 # phones takes the colour, and BITE (the tongue) unlocks.
@@ -488,7 +492,7 @@ async def websocket(request):
             elif data.get("type") == "recognize" and role:
                 rgb = game.recognize()
                 print(f"RECOGNIZE: chameleon takes the camera colour {rgb}" if rgb else
-                      "RECOGNIZE: no colour from the camera (is webcam_to_leds.py --server running?)")
+                      "RECOGNIZE: no colour from the camera (is the ESP32 camera on, on the same hotspot?)")
                 if rgb is None:
                     await ws.send_str(json.dumps({"type": "toast", "text": "No colour from the camera yet"}))
             elif data.get("type") == "reset":
@@ -583,6 +587,11 @@ async def main():
     link.add_argument("--ble", nargs="?", const="", metavar="NAME", help="connect over Bluetooth (optionally part of the robot's name)")
     link.add_argument("--studio", nargs="?", const="http://127.0.0.1:8765", metavar="URL", help="drive the simulated Bittle in Bittle Studio")
     link.add_argument("--dry-run", action="store_true", help="no robot, print the commands")
+    parser.add_argument("--camera", metavar="URL", action="append",
+                        help="address of the ESP32 camera, e.g. http://192.168.236.211 "
+                             "(default: this laptop's network, ending in .211)")
+    parser.add_argument("--no-camera", action="store_true",
+                        help="don't use the ESP32 camera (e.g. when webcam_to_leds.py --server sends the colour)")
     parser.add_argument("--port", type=int, default=8080, help="web server port (default 8080)")
     parser.add_argument("--legs", choices=sorted(LEG_STYLES), default="simple",
                         help="how the knees move: simple (default) or natural (experiment, see README)")
@@ -602,7 +611,9 @@ async def main():
 
     game = Game(legs=args.legs)
     print(f"Leg movement: {args.legs}")
-    print(f"Camera: send the colour to http://localhost:{args.port}/api/colour (see README)")
+    if not args.no_camera:
+        # keep a reference to the task, so it keeps running next to the robot loop
+        game.camera_task = asyncio.create_task(camera_loop(game, args.camera or default_urls(local_ips())))
     runner = web.AppRunner(make_app(game))
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", args.port).start()

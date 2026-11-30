@@ -19,6 +19,8 @@ The robot's firmware stays as it is. The laptop sends standard OpenCat commands 
 
 ## Run
 
+**Quickest (Windows):** switch on the Bittle and the ESP32 camera, then double-click `start.bat`. It runs `python server.py --ble`: Bluetooth to the Bittle, with the ESP32 camera built in. For the other ways to connect, use the commands below.
+
 1. Switch the Bittle on and put it on the floor, standing.
 2. Start the server on the laptop. Pick one way to connect:
    - **USB cable:** `python server.py --serial COM5`. Find the COM port in Arduino IDE or Device Manager.
@@ -94,17 +96,19 @@ The app remembers the laptop address. If the laptop gets another address, delete
 The chameleon first has to blend in, and only then can it strike with its tongue:
 
 ```
-webcam_to_leds.py --server ──POST /api/colour──> server.py   (keeps the newest camera colour)
+ESP32 camera ──/capture (photo)──> server.py   (measures and keeps the newest camera colour)
 phone: RECOGNIZE ──────────────────────────────> server.py ──"v r g b"──> Bittle LEDs
                                                      └──────────────────> phones: chameleon takes the colour, BITE unlocks
 phone: BITE (both players) ────────────────────> server.py ──"y flick"──> Bittle tongue servo
 ```
 
-1. Start the camera program next to the server: `python software/chameleon-photo/webcam_to_leds.py --server` (add `--camera 1` for another webcam). It keeps sending the colour in the middle of the webcam image to `POST http://localhost:8080/api/colour`. Nothing happens with it yet; the RECOGNIZE button just stops being grey.
+1. Switch on the XIAO ESP32-S3 camera (CameraWebServer with a fixed IP, see `hardware/xiao-camera-webserver`). The server has the camera built in: it fetches a photo from `http://<hotspot network>.211/capture` a few times per second (e.g. `192.168.236.211`) and measures the colour in the middle, the same way as `webcam_to_leds.py` (code in `esp32_camera.py`). It prints `Camera connected` when it finds the camera. Nothing happens with the colour yet; the RECOGNIZE button just stops being grey.
+   - Camera at another address: `python server.py --ble --camera http://192.168.236.150`
+   - The laptop webcam instead: `python server.py --ble --no-camera`, and next to it `python software/chameleon-photo/webcam_to_leds.py --server` (it sends the colour to `POST /api/colour`).
 2. Point the camera at a colour, and press **RECOGNIZE** on a phone. The server sends `v r g b` to the Bittle, the chameleon on both phones takes the colour, and **BITE** unlocks.
 3. Press RECOGNIZE again to take a new colour. Without a camera (or when it stopped sending for `CAMERA_TIMEOUT_S`), RECOGNIZE says *No colour from the camera yet*.
 
-The camera program only talks to the server, never to the Bittle itself: the server already holds the connection to the robot, and the robot can only listen to one program at a time. So don't give `webcam_to_leds.py` a `--port` too. Any other camera program works the same way, for example:
+A separate camera program only talks to the server, never to the Bittle itself: the server already holds the connection to the robot, and the robot can only listen to one program at a time. So don't give `webcam_to_leds.py` a `--port` too. Any other camera program works the same way, for example:
 
 ```python
 import json, urllib.request

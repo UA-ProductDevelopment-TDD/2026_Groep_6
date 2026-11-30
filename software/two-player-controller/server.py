@@ -58,7 +58,8 @@ PARTNER = {"left": "right", "right": "left", "front": "back", "back": "front", "
 # TONGUE_JOINT (socket 14), not here, so BITE never moves the head (joint 0).
 TONGUE_COMMAND = "y flick"
 TONGUE_S = 0.8         # how long the tongue is out in the drawing on the phones
-BITE_EXTRA_COMMANDS = ["b 20 8"]  # sent when the bite starts (a beep); [] for silence
+BITE_EXTRA_COMMANDS = []  # extra commands sent when the bite starts, e.g. ["b 20 8"] for a beep
+                          # (the firmware keeps the beeper silent with the tongue servo, see sound.h)
 BITE_WINDOW_S = 0.5    # how close together the two presses must be
 BITE_COOLDOWN_S = 1.0  # rest time after the tongue before BITE works again
 
@@ -325,9 +326,9 @@ class BleRobot:
         device = matches[0]
         self.client = BleakClient(device)
         await self.client.connect()
-        char = self.client.services.get_characteristic(ble_rx_char)
-        self.chunk = max(20, char.max_write_without_response_size)
-        print(f"Connected to {device.name} over Bluetooth (packets of {self.chunk} bytes)")
+        self.chunk = 20  # the firmware handles one BLE packet of at most 20 bytes as one command
+        self.last_angles = {}  # joint -> angle the robot already got (see send)
+        print(f"Connected to {device.name} over Bluetooth")
         try:
             await self.client.start_notify(ble_tx_char, self._reply)
         except Exception as error:  # older firmware may not offer answers: sending still works
@@ -342,26 +343,35 @@ class BleRobot:
     # packet. Windows sends a packet only every ~15-30 ms, so a long "i ..." command (3 packets of 20 bytes) gets
     # cut off and the robot ignores it. So: every command is sent as ONE packet, with a pause in between, and an
     # "i" command is split into small "i joint angle ..." commands with only the joints that changed.
-    PACKET_GAP = 0.05  # seconds between packets, so the robot has handled one before the next arrives
+    # The write waits for the robot's confirmation; the extra gap only has to cover the firmware's 10 ms.
+    PACKET_GAP = 0.02  # seconds between packets, so the robot has handled one before the next arrives
 
     async def send(self, text):
         parts = text.split()
         if parts and parts[0] == "i" and len(parts) > 3:
             last = getattr(self, "last_angles", {})
             changed = [(j, a) for j, a in zip(parts[1::2], parts[2::2]) if last.get(j) != a]
-            self.last_angles = {**last, **dict(zip(parts[1::2], parts[2::2]))}
             piece = []
             for joint, angle in changed:
-                if len(" ".join(["i"] + piece + [joint, angle])) + 1 > self.chunk:
-                    await self._send_packet(" ".join(["i"] + piece))
+                if piece and len(" ".join(["i"] + piece + [joint, angle])) + 1 > self.chunk:
+                    await self._send_angles(piece)
                     piece = []
                 piece += [joint, angle]
             if piece:
-                await self._send_packet(" ".join(["i"] + piece))
+                await self._send_angles(piece)
         else:
             await self._send_packet(text)
 
+    async def _send_angles(self, piece):
+        # Remember the angles only once the robot has them. After a failed send we forget everything,
+        # so the next update sends all joints again (also covers a robot that restarted).
+        if await self._send_packet(" ".join(["i"] + piece)):
+            self.last_angles.update(zip(piece[0::2], piece[1::2]))
+        else:
+            self.last_angles = {}
+
     async def _send_packet(self, text):
+        """Send one command; True if the robot confirmed it."""
         if DEBUG:
             print("->", text)
         data = (text + "\n").encode()
@@ -372,11 +382,12 @@ class BleRobot:
                 ), timeout=2)
             except asyncio.TimeoutError:
                 print(f"Bluetooth: sending '{text}' got stuck (robot not listening?)")
-                return
+                return False
             except Exception as error:
                 print(f"Bluetooth: sending '{text}' failed: {error}")
-                return
+                return False
         await asyncio.sleep(self.PACKET_GAP)
+        return True
 
 
 class StudioRobot:

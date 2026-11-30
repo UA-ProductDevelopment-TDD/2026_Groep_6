@@ -18,8 +18,9 @@
 //   y set in 130   change the "in" angle (until the next restart), likewise "y set out 90", "y set hold 300"
 //   y ?            print joint, angles and hold time
 //
-// Note: posture skills such as "ksit" (and "rest" at start-up) also set this joint, which puts the tongue at about
-// 90 degrees = out. Send "y in" afterwards; the two-player server does that when it connects.
+// Note: skills such as "ksit" (and "rest" at start-up) also set this joint, to about 90 degrees. reaction.h puts the
+// tongue back at its last position after every skill frame, so it may twitch briefly. At start-up the tongue only
+// goes to "in" after a "y" command; the two-player server sends "y in" when it connects.
 
 #ifndef TONGUE_JOINT
 #define TONGUE_JOINT 2  // OpenCat joint index of the tongue servo

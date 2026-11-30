@@ -1,3 +1,6 @@
 aiohttp
 bleak
 pyserial
+opencv-python
+numpy
+pillow

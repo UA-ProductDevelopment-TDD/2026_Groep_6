@@ -10,24 +10,26 @@
 // espServo.h gives the tongue joint this SG90 setting instead.)
 //
 // Serial Monitor (115200 baud, line ending "Newline"):
-//   y 10           tongue to 10 degrees
-//   y 100          tongue to 100 degrees
-//   y              switch between the "in" and "out" position (10 and 100 by default)
+//   y 130          tongue to 130 degrees
+//   y 90           tongue to 90 degrees
+//   y              switch between the "in" and "out" position (130 and 90 by default)
 //   y in / y out   go to the "in" / "out" position
 //   y flick 3      out and back in, 3 times
-//   y set in 10    change the "in" angle (until the next restart), likewise "y set out 100", "y set hold 300"
+//   y set in 130   change the "in" angle (until the next restart), likewise "y set out 90", "y set hold 300"
 //   y ?            print joint, angles and hold time
 //
-// Note: posture skills such as "ksit" also set this joint, which puts the tongue in the middle (90 degrees).
+// Note: skills such as "ksit" (and "rest" at start-up) also set this joint, to about 90 degrees. reaction.h puts the
+// tongue back at its last position after every skill frame, so it may twitch briefly. At start-up the tongue only
+// goes to "in" after a "y" command; the two-player server sends "y in" when it connects.
 
 #ifndef TONGUE_JOINT
 #define TONGUE_JOINT 2  // OpenCat joint index of the tongue servo
 #endif
 #ifndef TONGUE_IN_ANGLE
-#define TONGUE_IN_ANGLE 10  // SG90 degrees, 0-180
+#define TONGUE_IN_ANGLE 130  // SG90 degrees, 0-180 (not biting)
 #endif
 #ifndef TONGUE_OUT_ANGLE
-#define TONGUE_OUT_ANGLE 100
+#define TONGUE_OUT_ANGLE 90  // biting
 #endif
 #ifndef TONGUE_HOLD_MS
 #define TONGUE_HOLD_MS 300  // how long the tongue stays out during a flick

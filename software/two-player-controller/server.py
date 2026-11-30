@@ -48,7 +48,7 @@ FRONT = {"center": 42, "range": 28, "knee_at_front": 0, "knee_slope": 0.45}
 BACK = {"center": 48, "range": 26, "knee_at_front": 0, "knee_slope": 0.45}
 LIFT_DEGREES = 35       # how far the knee folds when the foot is fully lifted
 SEND_RATE_HZ = 15       # how often new angles go to the robot (max)
-START_COMMANDS = ["gb"]  # gyro balancing off, so the robot doesn't fight the players
+START_COMMANDS = ["gb", "y in"]  # gyro balancing off, so the robot doesn't fight the players; tongue in (not biting)
 PARTNER = {"left": "right", "right": "left", "front": "back", "back": "front", "diag1": "diag2", "diag2": "diag1"}
 
 # BITE button (on /horizontal). It only works when both players of a pair press within
@@ -58,7 +58,8 @@ PARTNER = {"left": "right", "right": "left", "front": "back", "back": "front", "
 # TONGUE_JOINT (socket 14), not here, so BITE never moves the head (joint 0).
 TONGUE_COMMAND = "y flick"
 TONGUE_S = 0.8         # how long the tongue is out in the drawing on the phones
-BITE_EXTRA_COMMANDS = ["b 20 8"]  # sent when the bite starts (a beep); [] for silence
+BITE_EXTRA_COMMANDS = []  # extra commands sent when the bite starts, e.g. ["b 20 8"] for a beep
+                          # (the firmware keeps the beeper silent with the tongue servo, see sound.h)
 BITE_WINDOW_S = 0.5    # how close together the two presses must be
 BITE_COOLDOWN_S = 1.0  # rest time after the tongue before BITE works again
 
@@ -73,6 +74,8 @@ BITE_NEEDS_CAMOUFLAGE = True  # False: BITE works without RECOGNIZE first
 
 ble_service = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"  # Petoi BLE UART
 ble_rx_char = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  # we write commands here
+ble_tx_char = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"  # the robot answers here
+DEBUG = False  # --debug: print every command sent and every answer from the robot
 
 STATIC = Path(__file__).parent / "static"
 
@@ -275,8 +278,14 @@ class SerialRobot:
     async def connect(self):
         import serial  # pyserial
 
-        self.serial = serial.Serial(self.port, 115200, timeout=0.1)
-        await asyncio.sleep(2)  # the board may reset when the port opens
+        # Open with DTR and RTS low: Windows raises them by default, and on the BiBoard (ESP32) that holds the
+        # boot pin low, so the robot starts in "waiting for download" mode instead of running the firmware.
+        self.serial = serial.Serial(None, 115200, timeout=0.1)
+        self.serial.port = self.port
+        self.serial.dtr = False
+        self.serial.rts = False
+        self.serial.open()
+        await asyncio.sleep(3)  # the board may still restart when the port opens: give it time to boot
         threading.Thread(target=self._print_replies, daemon=True).start()
         print(f"Connected to the Bittle on {self.port}")
 
@@ -311,19 +320,74 @@ class BleRobot:
             raise SystemExit(
                 "No Bittle found. Is it switched on, and disconnected from the phone app?"
             )
+        if len(matches) > 1:
+            print("Several Bittles found: " + ", ".join(d.name or d.address for d in matches) +
+                  ". Using the first one; pick yours with --ble <part of its name>, e.g. --ble Bittle14")
         device = matches[0]
         self.client = BleakClient(device)
         await self.client.connect()
-        char = self.client.services.get_characteristic(ble_rx_char)
-        self.chunk = max(20, char.max_write_without_response_size)
+        self.chunk = 20  # the firmware handles one BLE packet of at most 20 bytes as one command
+        self.last_angles = {}  # joint -> angle the robot already got (see send)
         print(f"Connected to {device.name} over Bluetooth")
+        try:
+            await self.client.start_notify(ble_tx_char, self._reply)
+        except Exception as error:  # older firmware may not offer answers: sending still works
+            print(f"(No answers from the robot over Bluetooth: {error})")
+
+    def _reply(self, _sender, data):
+        text = bytes(data).decode(errors="replace").strip()
+        if text and DEBUG:
+            print("<-", text)
+
+    # The firmware glues BLE packets back into one command, but waits only 10 ms (SERIAL_TIMEOUT) for the next
+    # packet. Windows sends a packet only every ~15-30 ms, so a long "i ..." command (3 packets of 20 bytes) gets
+    # cut off and the robot ignores it. So: every command is sent as ONE packet, with a pause in between, and an
+    # "i" command is split into small "i joint angle ..." commands with only the joints that changed.
+    # The write waits for the robot's confirmation; the extra gap only has to cover the firmware's 10 ms.
+    PACKET_GAP = 0.02  # seconds between packets, so the robot has handled one before the next arrives
 
     async def send(self, text):
+        parts = text.split()
+        if parts and parts[0] == "i" and len(parts) > 3:
+            last = getattr(self, "last_angles", {})
+            changed = [(j, a) for j, a in zip(parts[1::2], parts[2::2]) if last.get(j) != a]
+            piece = []
+            for joint, angle in changed:
+                if piece and len(" ".join(["i"] + piece + [joint, angle])) + 1 > self.chunk:
+                    await self._send_angles(piece)
+                    piece = []
+                piece += [joint, angle]
+            if piece:
+                await self._send_angles(piece)
+        else:
+            await self._send_packet(text)
+
+    async def _send_angles(self, piece):
+        # Remember the angles only once the robot has them. After a failed send we forget everything,
+        # so the next update sends all joints again (also covers a robot that restarted).
+        if await self._send_packet(" ".join(["i"] + piece)):
+            self.last_angles.update(zip(piece[0::2], piece[1::2]))
+        else:
+            self.last_angles = {}
+
+    async def _send_packet(self, text):
+        """Send one command; True if the robot confirmed it."""
+        if DEBUG:
+            print("->", text)
         data = (text + "\n").encode()
         for start in range(0, len(data), self.chunk):
-            await self.client.write_gatt_char(
-                ble_rx_char, data[start:start + self.chunk], response=False
-            )
+            try:
+                await asyncio.wait_for(self.client.write_gatt_char(
+                    ble_rx_char, data[start:start + self.chunk], response=True
+                ), timeout=2)
+            except asyncio.TimeoutError:
+                print(f"Bluetooth: sending '{text}' got stuck (robot not listening?)")
+                return False
+            except Exception as error:
+                print(f"Bluetooth: sending '{text}' failed: {error}")
+                return False
+        await asyncio.sleep(self.PACKET_GAP)
+        return True
 
 
 class StudioRobot:
@@ -522,7 +586,10 @@ async def main():
     parser.add_argument("--port", type=int, default=8080, help="web server port (default 8080)")
     parser.add_argument("--legs", choices=sorted(LEG_STYLES), default="simple",
                         help="how the knees move: simple (default) or natural (experiment, see README)")
+    parser.add_argument("--debug", action="store_true", help="print every command sent to the robot and its answers")
     args = parser.parse_args()
+    global DEBUG
+    DEBUG = args.debug
 
     if args.serial:
         robot = SerialRobot(args.serial)

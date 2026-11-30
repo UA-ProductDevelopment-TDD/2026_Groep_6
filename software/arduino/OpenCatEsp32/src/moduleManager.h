@@ -73,6 +73,16 @@ void initModule(char moduleCode) {
   switch (moduleCode) {
     case EXTENSION_GROVE_SERIAL:
       {
+#if defined CHAMELEON_LED && defined UART_RX2
+        // Our chameleon LED strip sits on the Grove UART2 pins (GPIO 9/10). Serial2 would take over the strip's
+        // pin and read noise from the other one as commands (random "k..." skills, "Undefined token!").
+        extern int chameleonPin;  // defined in chameleonLed.h, which is included after this file
+        if (chameleonPin == UART_RX2 || chameleonPin == UART_TX2) {
+          PTLF("Grove_Serial stays off: the chameleon LED strip uses its pin");
+          successQ = false;
+          break;
+        }
+#endif
         PTLF("Start Serial2");
         Serial2.begin(115200, SERIAL_8N1, UART_RX2, UART_TX2);
         Serial2.setTimeout(SERIAL_TIMEOUT);

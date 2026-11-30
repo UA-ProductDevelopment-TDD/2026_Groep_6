@@ -22,6 +22,9 @@ Use:            python webcam_to_leds.py --studio                 (Bittle Studio
                 python webcam_to_leds.py --list-cameras           (which camera numbers give an image?)
                 python webcam_to_leds.py --server                 (to the two-player controller: the chameleon
                                                                    takes the colour when a player presses RECOGNIZE)
+                python webcam_to_leds.py --server --esp32 http://192.168.236.211
+                                                                  (XIAO ESP32-S3 camera running CameraWebServer
+                                                                   instead of the laptop webcam; laptop on the same WiFi)
 Keys in the webcam window (all optional, you don't need them):
     w       white balance on a white sheet of paper held in the square (even more exact); r = back to automatic
     [ ]     camera darker / brighter (exposure); a = automatic exposure again
@@ -108,6 +111,58 @@ def open_camera(index):
         return found
     raise SystemExit('Could not open webcam %d. Is it plugged in, and not in use by another program (Teams, Zoom, '
                      'the Camera app)? Try: python webcam_to_leds.py --list-cameras' % index)
+
+
+class Esp32Camera:
+    """The XIAO ESP32-S3 camera (Arduino example CameraWebServer) used like a webcam: every read() fetches one
+    fresh JPEG from http://<ip>/capture. Webcam settings (exposure, white balance lock) don't apply: the ESP32
+    camera keeps its own automatic exposure; this script's white balance still corrects the colour."""
+
+    def __init__(self, url, timeout=3.0):
+        self.url = url.rstrip('/')
+        if not self.url.startswith('http'):
+            self.url = 'http://' + self.url
+        self.timeout = timeout
+        self.failures = 0
+
+    def read(self):
+        for _ in range(5):  # WiFi hiccup: try a few times before giving up
+            try:
+                with urllib.request.urlopen(self.url + '/capture', timeout=self.timeout) as resp:
+                    data = np.frombuffer(resp.read(), np.uint8)
+                frame = cv2.imdecode(data, cv2.IMREAD_COLOR)
+                if frame is not None:
+                    self.failures = 0
+                    return True, frame
+            except OSError as error:
+                self.failures += 1
+                if self.failures in (1, 10) or self.failures % 50 == 0:
+                    print('ESP32 camera not reachable (%s). Same WiFi as the laptop? Still running?' % error)
+            time.sleep(.2)
+        return False, None
+
+    def set(self, prop, value):
+        return False
+
+    def get(self, prop):
+        return 0
+
+    def isOpened(self):
+        return True
+
+    def release(self):
+        pass
+
+
+def open_esp32(url):
+    camera = Esp32Camera(url)
+    ok, frame = camera.read()
+    if not ok:
+        raise SystemExit('Could not get an image from the ESP32 camera at %s/capture. Open that address in your '
+                         'browser: if it shows no photo, check the IP in the Serial Monitor and that the laptop is '
+                         'on the same WiFi (hotspot) as the camera.' % camera.url)
+    print('ESP32 camera opened: %s (%dx%d).' % (camera.url, frame.shape[1], frame.shape[0]))
+    return camera
 
 
 def list_cameras():
@@ -432,6 +487,9 @@ def main():
                         help='send the colour to the two-player controller (default http://localhost:8080) '
                              'instead of to the robot: the server holds the robot connection')
     parser.add_argument('--camera', type=int, default=0, help='webcam number (default 0; try 1 if you have more)')
+    parser.add_argument('--esp32', metavar='URL',
+                        help='use the ESP32-S3 camera (CameraWebServer sketch) instead of a webcam, '
+                             'e.g. --esp32 http://192.168.236.211 (the IP from the Serial Monitor)')
     parser.add_argument('--pin', type=int, default=9, help='GPIO of the LED strip (default 9; 0 = keep the pin set in the .ino)')
     parser.add_argument('--list-cameras', action='store_true', help='show which camera numbers give an image, and stop')
     parser.add_argument('--no-window', action='store_true', help="don't show the webcam window")
@@ -465,12 +523,15 @@ def main():
     if args.port and args.server:
         parser.error('with --server the two-player server talks to the robot: leave out --port')
 
-    camera = open_camera(args.camera)
-    apply_camera_options(camera, args)
-    if args.settings:
-        camera.set(cv2.CAP_PROP_SETTINGS, 1)
+    if args.esp32:
+        camera = open_esp32(args.esp32)
+    else:
+        camera = open_camera(args.camera)
+        apply_camera_options(camera, args)
+        if args.settings:
+            camera.set(cv2.CAP_PROP_SETTINGS, 1)
     balance = WhiteBalance(automatic=not args.no_white_balance)
-    auto_relock = not (args.auto_camera or args.exposure is not None)
+    auto_relock = not (args.esp32 or args.auto_camera or args.exposure is not None)
     watch = ExposureWatch(camera)
     ok, frame = camera.read()
     if ok:
@@ -494,7 +555,7 @@ def main():
         while True:
             ok, frame = camera.read()
             if not ok:
-                print('The webcam stopped giving images.')
+                print('The %s stopped giving images.' % ('ESP32 camera' if args.esp32 else 'webcam'))
                 break
             if time.time() - last_check >= SEND_EVERY:
                 last_check = time.time()

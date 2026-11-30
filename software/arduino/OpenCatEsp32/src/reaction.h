@@ -1592,6 +1592,9 @@ void reaction() {  // Reminder:  reaction() is repeatedly called in the "forever
       analogWrite(PWM_LED_PIN, abs(currentAng[8]));
 #endif
     skill->perform();
+#ifdef CHAMELEON_TONGUE
+    tongueMove(tongueAngle);  // skills also set the tongue joint (about 90 degrees): put the tongue back where it was
+#endif
     if (skill->period > 1) {
       delay(delayShort
             + max(0, int(runDelay

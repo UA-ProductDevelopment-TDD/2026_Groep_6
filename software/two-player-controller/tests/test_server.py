@@ -277,5 +277,41 @@ class LegAnglesTest(unittest.TestCase):
         joints = server.Game().command().split()[1::2]
         self.assertNotIn("0", joints)
 
+
+class BleSendTest(unittest.IsolatedAsyncioTestCase):
+    """BleRobot only remembers joint angles the robot confirmed (no Bluetooth needed: packets are faked)."""
+
+    def make_robot(self, results):
+        robot = server.BleRobot("")
+        robot.chunk = 20
+        robot.last_angles = {}
+        robot.sent = []
+
+        async def fake_packet(text):
+            robot.sent.append(text)
+            return results.pop(0)
+
+        robot._send_packet = fake_packet
+        return robot
+
+    async def test_unchanged_joints_are_skipped(self):
+        robot = self.make_robot([True, True])
+        await robot.send("i 8 10 9 20")
+        await robot.send("i 8 10 9 25")
+        self.assertEqual(robot.sent, ["i 8 10 9 20", "i 9 25"])
+
+    async def test_lost_packet_is_sent_again(self):
+        robot = self.make_robot([False, True])
+        await robot.send("i 8 10 9 20")  # the robot never got this one
+        await robot.send("i 8 10 9 20")  # same angles: must be sent again
+        self.assertEqual(robot.sent, ["i 8 10 9 20", "i 8 10 9 20"])
+
+    async def test_packets_stay_within_20_bytes(self):
+        robot = self.make_robot([True] * 10)
+        await robot.send("i 8 -100 9 -100 10 100 11 100 12 100 13 100 14 100 15 100")
+        self.assertTrue(all(len(p) + 1 <= 20 for p in robot.sent), robot.sent)
+        self.assertEqual(len(robot.last_angles), 8)
+
+
 if __name__ == "__main__":
     unittest.main()

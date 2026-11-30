@@ -9,7 +9,10 @@ import {packJointCommands} from './link.js';
 //   tools:   [{label, title, onClick}] extra buttons beside “My buttons”, e.g. import/export.
 // [code, label, directions]: most gaits exist forward and left (right is mirrored); bound and jump only go forward,
 // and the Halloween walk has no direction suffix at all ('' = forward only, sent as the bare name).
-const GAITS = [['wk', 'Walk'], ['tr', 'Trot'], ['cr', 'Crawl'], ['gp', 'Gallop'], ['vt', 'Step'], ['lft', 'High step'], ['ph', 'Hop'], ['carpet', 'Carpet'],
+// Chameleon (chm, 2026 Groep 6) is the standard gait: slow, one foot at a time, hovering and rocking. It needs our
+// firmware (InstinctBittleESP.h); a robot with Petoi's stock firmware answers kchmF with '?'.
+const DEFAULT_GAIT = 'chm';
+const GAITS = [['chm', 'Chameleon'], ['wk', 'Walk'], ['tr', 'Trot'], ['cr', 'Crawl'], ['gp', 'Gallop'], ['vt', 'Step'], ['lft', 'High step'], ['ph', 'Hop'], ['carpet', 'Carpet'],
   ['bd', 'Bound', 'F'], ['jp', 'Jump forward', 'F'], ['hlw', 'Halloween', '']];
 const gaitCommand = (code, dirs = 'FLR', d) => dirs === '' ? (d === 'F' ? `k${code}` : null) : dirs.includes(d) ? `k${code}${d}` : null;
 const PAD = [['↖', 'L', 'Forward left'], ['↑', 'F', 'Forward'], ['↗', 'R', 'Forward right'], ['⟲', 'kvtL', 'Turn left on the spot'], ['■', 'kbalance', 'Stop'], ['⟳', 'kvtR', 'Turn right on the spot'], ['↙', 'kbkL', 'Back left'], ['↓', 'kbk', 'Back'], ['↘', 'kbkR', 'Back right']];
@@ -83,7 +86,7 @@ export function initConsole(root, {link, toast = message => console.warn(message
   root.classList.add('bittle-console', 'offline'); root.innerHTML = MARKUP;
   const part = name => root.querySelector(`[data-part="${name}"]`);
   const listId = `petoiCodes${++datalistCount}`; part('codes').id = listId;
-  let controls = [], gait = 'wk', editing = null, activeId = null;
+  let controls = [], gait = DEFAULT_GAIT, editing = null, activeId = null;
   const button = (label, title, onclick, className = '') => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (title) b.title = title; if (className) b.className = className; b.onclick = onclick; return b; };
   const fail = error => toast(error.message, true);
   const recording = () => editing && part('record').checked;
@@ -226,7 +229,7 @@ export function initConsole(root, {link, toast = message => console.warn(message
       const kind = document.createElement('select'); kind.append(new Option('Command', 'command')); if (library || step.kind === 'motion') kind.append(new Option('Studio function', 'motion')); kind.value = step.kind;
       kind.onchange = () => { editing.steps[index] = kind.value === 'command' ? {kind: 'command', command: 'kbalance', wait_ms: step.wait_ms} : {kind: 'motion', motion_id: available[0]?.id || '', wait_ms: step.wait_ms}; renderEditor(); };
       let target;
-      if (step.kind === 'command') { target = document.createElement('input'); target.value = step.command; target.maxLength = 64; target.setAttribute('list', listId); target.placeholder = 'ksit, kwkF, m 0 30…'; target.oninput = () => { step.command = target.value; }; }
+      if (step.kind === 'command') { target = document.createElement('input'); target.value = step.command; target.maxLength = 64; target.setAttribute('list', listId); target.placeholder = 'ksit, kchmF, m 0 30…'; target.oninput = () => { step.command = target.value; }; }
       else {
         target = document.createElement('select');
         if (!available.length) target.append(new Option('No saved Studio functions', ''));

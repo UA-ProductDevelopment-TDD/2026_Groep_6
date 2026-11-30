@@ -121,6 +121,15 @@ Stop timeline playback before sending external controller targets.
 python app/tools/import_petoi_skills.py path/to/InstinctBittleESP.h [commit]
 ```
 
+Our firmware copy (`../arduino/src/InstinctBittleESP.h`) adds the **chameleon walk**, `chmF` and `chmL` (`chmR` is the mirrored `chmL`, as for every gait), so the JSON is generated from that file. The gait is made by `app/tools/chameleon_gait.py`. It is one leg at a time in a diagonal sequence: lift, hover while the body freezes, reach, place. A fore-and-aft rock shifts the weight away from the lifted foot. That rock is what keeps Bittle upright with three feet down. The settings were chosen in this simulator: they stay upright at both servo speeds and with friction from 0.5 to 1.2. To change the walk:
+
+1. Edit `FORWARD` / `LEFT` in `app/tools/chameleon_gait.py`.
+2. `python app/tools/chameleon_gait.py ../arduino/src/InstinctBittleESP.h` replaces the two arrays in the firmware file.
+3. Run the import command above on that file, then `dev-tools/run-tests` (`test_chameleon_walk` checks that it still walks and stays upright).
+4. Upload the firmware to the robot.
+
+The firmware plays the chameleon walk at about 40 ms per frame instead of 20 ms: `reaction.h` waits an extra `CHAMELEON_FRAME_DELAY` (`OpenCat.h`) after each frame of a `chm…` gait. A gait can have at most 127 frames, so this is the only way to make it slower. `skills.SLOW_GAITS` makes the simulator match.
+
 ## Importing robots and meshes
 
 - Environment meshes (OBJ, STL, GLB) are flattened to OBJ; their textures and materials give way to the inspector's colour. Static meshes collide as triangle meshes, dynamic ones as Bullet's convex hull, so cavities do not collide exactly; boxes and spheres are exact.

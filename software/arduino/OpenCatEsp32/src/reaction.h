@@ -1600,6 +1600,8 @@ void reaction() {  // Reminder:  reaction() is repeatedly called in the "forever
                              / (!fineAdjustQ && !mpuQ ? 4 : 1)                        // reduce the adjust if not using mpu6050
 #endif
                          )));
+      if (!strncmp(skill->skillName, "chm", 3))  // the chameleon walk plays slower than the other gaits
+        delay(CHAMELEON_FRAME_DELAY);
     }
     if (skill->period < 0) {
       if (!strcmp(skill->skillName, "fd")) {  // need to optimize logic to combine "rest" and "fold"

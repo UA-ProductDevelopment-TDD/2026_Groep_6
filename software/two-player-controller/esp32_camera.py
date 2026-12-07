@@ -14,11 +14,19 @@ Needs:  pip install opencv-python numpy pillow   (also in requirements.txt)
 """
 
 import asyncio
+import colorsys
 import sys
 import urllib.request
 from pathlib import Path
 
 CAMERA_LAST_NUMBER = 211  # the camera's fixed IP ends in this number (STATIC_IP_LAST in the camera sketch)
+# LED colour from the photo. Camera colours are dull and greyish; the LEDs should show the colour itself, bright
+# and vivid like "v red". So only the hue (which colour) is kept, the saturation is pushed up and the white part
+# is left out. Change these if the LEDs look wrong:
+VIVID = 4.0          # how much more vivid than the camera sees: 1 = as seen (washed out), higher = purer colour
+GREY_LIMIT = 0.10    # objects with less colour than this (0-1) count as grey/white/black
+GREY_LED = [60, 60, 60]  # LED colour for a grey/white object (dim white); [0, 0, 0] = LEDs off
+
 TIMEOUT_S = 5.0           # one photo may take this long (the camera may first have to wake up)
 
 
@@ -67,8 +75,16 @@ class CameraColour:
             self.balance.update(frame)  # first white balance: from the whole picture
         rgb = tools.object_colour(frame, self.balance)
         self.balance.update(frame, rgb)  # for the next measurement
-        led = tools.led_colour(rgb, self.balance.white)
-        return list(tools.preview(led))
+        return vivid(rgb)
+
+
+def vivid(rgb):
+    """Camera colour [r, g, b] -> bright, saturated LED colour with the same hue (no white mixed in)."""
+    h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
+    if s < GREY_LIMIT or max(rgb) - min(rgb) < 12:
+        return list(GREY_LED)
+    s = min(1.0, (s - GREY_LIMIT) / (1 - GREY_LIMIT) * VIVID)
+    return [int(round(c * 255)) for c in colorsys.hsv_to_rgb(h, s, 1.0)]
 
 
 class StillCamera:

@@ -41,6 +41,17 @@ class AddressTest(unittest.TestCase):
     def test_camera_is_211_on_the_laptops_network(self):
         self.assertEqual(esp32_camera.default_urls(["192.168.236.39", "127.0.0.1"]), ["http://192.168.236.211"])
 
+    def test_dull_camera_colours_become_vivid(self):
+        r, g, b = esp32_camera.vivid([150, 110, 105])   # dull, pinkish red as the camera sees it
+        self.assertEqual(r, 255)
+        self.assertLess(max(g, b), 60)                  # hardly any white mixed in
+        r, g, b = esp32_camera.vivid([90, 110, 160])    # greyish blue
+        self.assertEqual(b, 255)
+        self.assertLess(r, 60)
+
+    def test_grey_stays_grey(self):
+        self.assertEqual(esp32_camera.vivid([128, 130, 127]), esp32_camera.GREY_LED)
+
     def test_url_without_http(self):
         self.assertEqual(esp32_camera.clean_url("192.168.236.211/"), "http://192.168.236.211")
 

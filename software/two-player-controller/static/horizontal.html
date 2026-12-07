@@ -1,177 +1,297 @@
 <!doctype html>
-<html lang="en">
+<html lang="nl">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Bittle Duo Horizontal</title>
+<title>Kameleon GO!</title>
 <!-- installable as an app: Android uses the manifest, iPhone the apple-* tags -->
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#14161a">
+<meta name="theme-color" content="#173d16">
 <link rel="icon" href="/icons/icon-192.png">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Bittle Duo">
+<meta name="apple-mobile-web-app-title" content="Kameleon GO!">
 <style>
-  :root { --bg:#14161a; --panel:#1f232a; --panel2:#2a2f38; --text:#eef1f5; --muted:#8a93a3;
-          --legA:#4fa3ff; --legB:#ff8a4f; --up:#7cf29c; --tongue:#ff4f7b; --cham:#3fbf6a; }
+  /* Kameleon GO! uses the UI pair's design picture itself: every screen is a piece cut from it (static/img/).
+     Only what has to move is drawn on top: the slider knobs, the feet, the timer, the tongue and the camouflage colour.
+     Invisible buttons lie over the buttons in the pictures. */
+  :root { --text:#fffbe9; --bg:#123210;
+    --font:"Comic Sans MS", "Chalkboard SE", "Comic Neue", "Segoe Print", cursive, sans-serif; }
   * { box-sizing:border-box; -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent; }
-  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
-    font-family:system-ui, -apple-system, "Segoe UI", sans-serif; overscroll-behavior:none; overflow:hidden; }
-  body { display:flex; flex-direction:column; }
+  html, body { margin:0; height:100%; color:var(--text); overflow:hidden; font-family:var(--font); overscroll-behavior:none;
+    background:var(--bg) url(/img/bg.png) center / cover no-repeat; }
+  button { font:inherit; color:inherit; cursor:pointer; }
   .hidden { display:none !important; }
 
-  /* ---------- role picker ---------- */
-  #pick { flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:12px; padding:16px; }
-  #pick h1 { margin:0; font-size:26px; }
-  #pick p { margin:0; color:var(--muted); text-align:center; max-width:520px; font-size:14px; }
-  #pick .pair { display:flex; gap:14px; width:100%; max-width:560px; }
-  #pick button { flex:1; font-size:20px; padding:22px 8px; border:0; border-radius:16px; color:#0b0d10; font-weight:800; }
-  #pick button small { display:block; font-size:12px; font-weight:500; opacity:.8; margin-top:4px; }
-  #pick button[data-role=front] { background:var(--legA); }
-  #pick button[data-role=back] { background:var(--legB); }
-  #pick a { color:var(--muted); font-size:13px; }
+  .screen { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px;
+    padding:max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+            max(6px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    --extra:0px; animation:pop .3s ease-out; }
+  @keyframes pop { from { transform:scale(.97); opacity:0 } to { transform:none; opacity:1 } }
 
-  /* ---------- play screen ---------- */
-  #play { flex:1; display:flex; flex-direction:column; min-height:0;
-    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-  header { display:flex; align-items:center; gap:10px; padding:6px 12px; background:var(--panel); }
-  header .who { font-weight:800; color:var(--side); }
-  header .info { color:var(--muted); font-size:13px; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  header button { background:#333a45; color:var(--text); border:0; border-radius:8px; padding:6px 10px; font-size:13px; }
+  /* a picture from the design, as big as fits; --ratio is its width / height, --extra the room for a row below it */
+  .art { position:relative; flex:none; aspect-ratio:var(--ratio);
+    width:min(100vw - 20px, (100vh - 12px - var(--extra)) * var(--ratio), 1000px); }
+  .art > svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+  /* invisible touch areas (the sliders) */
+  .hit { position:absolute; background:none; border:0; padding:0; color:transparent; font-size:0; touch-action:none; }
+  /* real buttons: the button cut from the design, lying on a shadow; pressed it sinks in and the shadow gets small.
+     (their text is for screen readers) */
+  .btn { position:absolute; background:none; border:0; padding:0; color:transparent; font-size:0; touch-action:manipulation;
+    filter:drop-shadow(0 4px 0 rgba(40,12,4,.55)) drop-shadow(0 7px 8px rgba(0,0,0,.45));
+    transition:transform .07s ease-out, filter .07s ease-out; }
+  .btn img { display:block; width:100%; height:100%; pointer-events:none; -webkit-user-drag:none; transition:filter .15s; }
+  /* .down is set by the page while a finger or mouse holds the button (:active does not work on every phone) */
+  .btn.down { transform:translateY(3px) scale(.97);
+    filter:drop-shadow(0 1px 0 rgba(40,12,4,.55)) drop-shadow(0 2px 3px rgba(0,0,0,.45)); }
+  .btn.down img { filter:brightness(.9); }
+  .btn.up { animation:bounce .18s ease-out; }    /* springs back when let go */
+  @keyframes bounce { 0% { transform:translateY(3px) scale(.97) } 60% { transform:translateY(-1px) scale(1.01) } 100% { transform:none } }
+  .btn.shake { animation:shake .35s ease-in-out; }   /* "not yet": the locked TONG */
+  @keyframes shake { 20% { translate:-4px 0 } 40% { translate:4px 0 } 60% { translate:-3px 0 } 80% { translate:2px 0 } }
+  @media (hover: hover) { .btn:hover:not(:disabled) img { filter:brightness(1.07); } }
+  .btn:disabled { cursor:default; }
+  .btn:disabled img { filter:grayscale(.85) brightness(.75); }
+  .btn.red img { clip-path:inset(3% 1.4% 3% 1.4% round 13% / 30%); }   /* the START button without the bits around it */
 
-  #stage { flex:1; display:grid; grid-template-columns:minmax(150px, 1fr) minmax(220px, 1.5fr) minmax(150px, 1fr);
-    gap:8px; padding:8px; min-height:0; }
+  .line { text-align:center; font-weight:700; font-size:15px; text-shadow:0 1px 3px rgba(0,0,0,.7); }
+  .dots::after { content:""; animation:dots 1.2s steps(4) infinite; }
+  @keyframes dots { 0% { content:"" } 25% { content:"." } 50% { content:".." } 75% { content:"..." } }
+  .chip { display:inline-flex; align-items:center; gap:5px; }
+  .chip i { width:13px; height:13px; border-radius:50%; display:inline-block; box-shadow:0 0 0 2px rgba(255,255,255,.5); }
 
-  .leg { display:flex; flex-direction:column; background:var(--panel); border-radius:16px; padding:8px 8px 6px; min-height:0;
-    border:2px solid transparent; }
-  .leg.busy { border-color:var(--col); }
-  .leg h2 { margin:0 0 6px; font-size:14px; text-align:center; color:var(--col); }
-  .leg .sliders { flex:1; display:flex; gap:8px; min-height:0; }
-  .leg.right .sliders { flex-direction:row-reverse; }   /* swing slider always on the outside edge */
+  /* 1. start */
+  #start .art { --ratio:586/284; }
+  #startBtn { left:35.84%; top:61.97%; width:28.67%; height:26.76%; }
+  #tailTip { position:absolute; left:56.31%; top:59.86%; width:12.63%; height:6.34%; pointer-events:none; }   /* picture (330,170) 74x18 */
+  #startMsg { fill:#fffbe9; font-family:var(--font); font-weight:700; text-anchor:middle; font-size:14px;
+    stroke:#6b300a; stroke-width:3; paint-order:stroke; }
+  #startMsg.pulse { animation:breathe 1.6s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity:.55 } }
 
-  .slider { flex:1; display:flex; flex-direction:column; align-items:center; min-height:0; }
-  .slider .end { font-size:11px; color:var(--muted); line-height:1.3; }
-  .slider .name { font-size:12px; font-weight:700; margin-top:2px; }
-  .slider .track { flex:1; position:relative; width:100%; max-width:72px; margin:6px 0 8px; border-radius:14px;
-    background:var(--panel2); touch-action:none; min-height:60px; }
-  .slider .track::before { content:""; position:absolute; left:50%; top:22px; bottom:22px; width:4px; margin-left:-2px;
-    background:#3b424e; border-radius:2px; }
-  .slider .fill { position:absolute; left:50%; width:4px; margin-left:-2px; background:var(--col); border-radius:2px; }
-  .slider .thumb { position:absolute; left:50%; width:44px; height:44px; margin:-22px 0 0 -22px; border-radius:50%;
-    background:var(--col); box-shadow:0 2px 8px rgba(0,0,0,.4); pointer-events:none; }
-  .slider.active .thumb { box-shadow:0 0 0 8px color-mix(in srgb, var(--col) 30%, transparent); }
-  .slider.lift.raised .thumb { background:var(--up); }
-  .slider .val { font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  /* 2. choose */
+  #choose .art { --ratio:580/282; }
+  .card { top:16.31%; height:73.4%; filter:drop-shadow(0 3px 0 rgba(90,40,8,.6)) drop-shadow(0 6px 6px rgba(50,20,0,.4)); }
+  .card img { border-radius:8% / 6%; }
+  .card.on { transform:translateY(-4px); }
+  .card.on img { box-shadow:0 0 0 4px #fff, 0 0 16px 4px rgba(255,255,255,.85); }
+  .card.on.down { transform:translateY(-1px) scale(.97); }
 
-  #center { display:flex; flex-direction:column; align-items:center; gap:6px; min-height:0; min-width:0; }
-  #view { flex:1; width:100%; min-height:0; background:var(--panel); border-radius:16px; position:relative; }
-  #view svg { position:absolute; inset:0; width:100%; height:100%; }
-  /* the drawn chameleon takes the LED colour; its crest and eye are a darker shade of it */
-  #view { --cham-dark:color-mix(in srgb, var(--cham) 72%, #000); }
+  /* 3. play */
+  #play { --extra:0px; }
+  #play .art { --ratio:598/302; }
+  .rail { position:absolute; top:22%; height:68%; width:13%; }
+  .rail[data-slot="0"] { left:8.6%; } .rail[data-slot="1"] { left:79.7%; }
+  #bite { left:24.25%; top:17.88%; width:13.55%; height:26.49%; touch-action:none; }
+  #bite img { border-radius:50%; clip-path:circle(47.5%); }
+  #bite.locked img { filter:grayscale(1) brightness(.8); }
+  #bite.cool img { filter:grayscale(.5); }
+  #bite.fire img { filter:brightness(1.25) saturate(1.2); }
+  /* the word "camouflage" on the chameleon's belly is a button: tap it and the chameleon takes the camera colour.
+     It breathes a light ring while the chameleon still has to camouflage, and keeps a calm ring in its colour after. */
+  #camoBtn { left:45.48%; top:51.99%; width:12.54%; height:6.29%;   /* picture x 272..347, y 157..176, around the word */ border-radius:999px; filter:none;
+    box-shadow:0 0 0 1.5px rgba(255,255,255,.35); }
+  #camoBtn.ask { animation:camo 1.3s ease-in-out infinite; }
+  @keyframes camo { 0%,100% { box-shadow:0 0 0 1.5px rgba(255,255,255,.45), 0 0 4px 1px rgba(244,255,176,.35) }
+                    50%     { box-shadow:0 0 0 2.5px rgba(255,255,255,.95), 0 0 14px 4px rgba(244,255,176,.8) } }
+  #camoBtn.done { box-shadow:0 0 0 2px var(--camo, #fff), 0 0 8px 1px var(--camo, #fff); }
+  #camoBtn.down { filter:none; }
+  #camoBtn.shake { animation:shake .35s ease-in-out; }
+  .knob.lifted { filter:drop-shadow(0 0 6px #f4ffb0) drop-shadow(0 0 3px #fff); }
+  .foot.lifted { filter:drop-shadow(0 0 5px #fff); }
+  .knob.grab { filter:drop-shadow(0 0 5px #fff); }
+  /* walking guide: a see-through knob that breathes where this slider should go next */
+  .ghost { display:none; pointer-events:none; transform-box:fill-box; transform-origin:center;
+    filter:drop-shadow(0 0 4px #fff); }
+  .ghost.show { display:inline; animation:ghost 1.1s ease-in-out infinite; }
+  @keyframes ghost { 0%,100% { opacity:.3; transform:scale(.9) } 50% { opacity:.7; transform:scale(1.06) } }
+  #timer { font-family:var(--font); font-weight:700; font-size:20px; fill:#0d504c; text-anchor:middle; }
+  #timer.low { fill:#c62a1c; }
+  /* the empty spot inside the frame under TONG.
+     Sizes in cqw (1% of the picture's width), so they grow and shrink with the picture. */
+  #play .art { container-type:inline-size; }
+  .zone { position:absolute; top:49%; height:36%; display:flex; flex-direction:column; align-items:center;
+    justify-content:flex-start; gap:1.3cqw; font-weight:700; font-size:max(10px, 1.85cqw); line-height:1.2; text-align:center;
+    text-shadow:0 1px 2px rgba(0,0,0,.75); }
+  #zoneLeft { left:23.6%; width:14.8%; }      /* picture x 141..230, centred under TONG */
+  .lamp { display:flex; align-items:center; gap:.8cqw; }
+  .lamp i { width:max(9px, 1.7cqw); height:max(9px, 1.7cqw); border-radius:50%; background:rgba(0,0,0,.35);
+    box-shadow:0 0 0 1px rgba(255,255,255,.45); }
+  .lamp.on i { background:#fff; box-shadow:0 0 8px #fff, 0 0 0 1px #fff; }
 
-  /* chameleon colour buttons, along the bottom of the chameleon view */
-  #colours { position:absolute; left:6px; right:6px; bottom:6px; display:flex; justify-content:center; gap:6px; z-index:1; }
-  .swatch { flex:0 1 26px; min-width:16px; aspect-ratio:1; border-radius:50%; border:2px solid var(--panel); padding:0;
-    box-shadow:0 0 0 1px #3b424e; position:relative; cursor:pointer; }
-  .swatch:active { transform:scale(.9); }
-  .swatch.on { box-shadow:0 0 0 2px var(--text); }
-  .swatch.off { background:var(--panel2); display:grid; place-items:center; }
-  .swatch.off svg { position:static; width:60%; height:60%; stroke:var(--muted); fill:none; stroke-width:2.4; stroke-linecap:round; }
-  .swatch.custom { background:conic-gradient(red, yellow, lime, cyan, blue, magenta, red); overflow:hidden; }
-  .swatch.custom input { position:absolute; inset:0; width:100%; height:100%; opacity:0; border:0; padding:0; cursor:pointer; }
-  #biteRow { display:flex; align-items:center; gap:14px; }
-  #bite { width:92px; height:92px; border-radius:50%; border:0; font-size:20px; font-weight:900; letter-spacing:1px;
-    color:#fff; background:radial-gradient(circle at 35% 30%, #ff7d9c, var(--tongue) 60%, #b02246);
-    box-shadow:0 5px 0 #7a1630, 0 8px 18px rgba(0,0,0,.45); touch-action:none; transition:transform .05s, box-shadow .05s; }
-  #bite.down { transform:translateY(4px); box-shadow:0 1px 0 #7a1630, 0 3px 8px rgba(0,0,0,.45); }
-  #bite.cool { filter:grayscale(.7) brightness(.7); }
-  #bite.locked { filter:grayscale(1) brightness(.55); }   /* not camouflaged yet: the tongue can't strike */
-  .lamp { display:flex; flex-direction:column; align-items:center; gap:3px; font-size:11px; color:var(--muted); width:58px; }
-  .lamp i { width:16px; height:16px; border-radius:50%; background:#333a45; display:block; transition:background .1s; }
-  .lamp.on i { background:var(--up); box-shadow:0 0 10px var(--up); }
+  /* 4. end */
+  #end .art { --ratio:585/284; }
+  #again { left:27.18%; top:66.55%; width:47.35%; height:25.7%;
+    filter:drop-shadow(0 3px 0 rgba(60,25,0,.7)) drop-shadow(0 5px 6px rgba(0,0,0,.45)); animation:nudge 1.8s ease-in-out infinite; }
+  #again.down { animation:none; filter:drop-shadow(0 1px 0 rgba(60,25,0,.7)) drop-shadow(0 2px 3px rgba(0,0,0,.45)); }
+  @keyframes nudge { 0%,70%,100% { translate:0 } 80% { translate:5px 0 } 90% { translate:-1px 0 } }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); margin:0; }
 
+  /* turn the phone */
   #rotate { position:fixed; inset:0; background:var(--bg); display:none; flex-direction:column; align-items:center;
-    justify-content:center; gap:14px; text-align:center; padding:24px; z-index:10; }
+    justify-content:center; gap:14px; text-align:center; padding:24px; z-index:10; font-weight:700; }
   #rotate .phone { width:46px; height:80px; border:4px solid var(--text); border-radius:10px; animation:turn 1.6s ease-in-out infinite; }
   @keyframes turn { 0%,30% { transform:rotate(0) } 60%,100% { transform:rotate(-90deg) } }
-  @media (orientation: portrait) { body.playing #rotate { display:flex; } }
+  /* only on phones and tablets (touch screens), not in a narrow laptop window */
+  @media (orientation: portrait) and (pointer: coarse) { body.playing #rotate { display:flex; } }
 </style>
 </head>
 <body>
 
-<div id="rotate"><div class="phone"></div><b>Turn your phone sideways</b><span style="color:var(--muted)">This controller works in landscape.</span></div>
+<div id="rotate"><div class="phone"></div>Draai je telefoon<span style="font-weight:400">Kameleon GO! speel je liggend.</span></div>
 
-<section id="pick">
-  <h1>Bittle Duo · Horizontal</h1>
-  <p>One of you steers the two front legs, the other the two back legs. Hit <b>BITE</b> together and the head sweeps all the way round (a servo test for the future tongue).</p>
-  <div class="pair">
-    <button data-role="front">FRONT LEGS<small id="cnt-front">free</small></button>
-    <button data-role="back">BACK LEGS<small id="cnt-back">free</small></button>
+<!-- shared drawing bits: the pink tongue tip and circle clips for the round pieces -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e29245"/><stop offset=".6" stop-color="#c06a26"/><stop offset="1" stop-color="#9c5019"/></linearGradient>
+    <radialGradient id="tip" cx="35%" cy="32%" r="70%"><stop offset="0" stop-color="#ffd6de"/><stop offset=".55" stop-color="#ef7a92"/><stop offset="1" stop-color="#b93a57"/></radialGradient>
+    <!-- a soft shadow under the wooden waiting sign, like the START button's -->
+    <filter id="signShadow" x="-10%" y="-20%" width="120%" height="150%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#000" flood-opacity=".45"/></filter>
+    <clipPath id="clipKnob" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".47"/></clipPath>
+    <clipPath id="clipBall" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".46"/></clipPath>
+  </defs>
+</svg>
+
+<!-- ======================= 1. start ======================= -->
+<section id="start" class="screen">
+  <div class="art">
+    <svg viewBox="0 0 586 284" aria-label="Kameleon op een tak">
+      <image href="/img/start.png" width="586" height="284"/>
+      <!-- the tongue: the mouth (the smile line) opens a little at the front, and the tongue slides out of it.
+           Inside the face the tongue is only seen through the open mouth (clip), outside the snout it is free. -->
+      <clipPath id="tongueClip"><rect x="0" y="0" width="189.5" height="284"/><path class="mouthShape"/></clipPath>
+      <g id="startTongue" visibility="hidden">
+        <linearGradient id="mouthShade" gradientUnits="userSpaceOnUse" x1="190" y1="0" x2="203" y2="0">
+          <stop offset="0" stop-color="#2a0710" stop-opacity="0"/><stop offset="1" stop-color="#2a0710" stop-opacity=".85"/>
+        </linearGradient>
+        <path class="mouth mouthShape" fill="#2e0a12"/>
+        <g clip-path="url(#tongueClip)">
+          <path class="tl" fill="none" stroke="#c9496a" stroke-width="4.6" stroke-linecap="round"/>
+          <path class="tl" fill="none" stroke="#ef7f98" stroke-width="3" stroke-linecap="round"/>
+          <path class="hl" fill="none" stroke="#ffc2cf" stroke-width="1.1" stroke-linecap="round" opacity=".8"/>
+          <circle class="tt" r="6" fill="url(#tip)" stroke="#a3304d" stroke-width="1"/>
+          <ellipse class="cup" rx="2.2" ry="3" fill="#b93a57" opacity=".55"/>
+          <circle class="shine" r="1.5" fill="#fff" opacity=".85"/>
+        </g>
+        <!-- deeper in the mouth the tongue fades into the dark; the lips are drawn over it like the other black lines -->
+        <path class="mouthShape" fill="url(#mouthShade)"/>
+        <path class="lips" fill="none" stroke="#0c1500" stroke-width="1.5" stroke-linecap="round"/>
+        <path class="lipShine" fill="none" stroke="#a8d860" stroke-width=".7" stroke-linecap="round" opacity=".6"/>
+      </g>
+      <!-- while waiting: the START button becomes a calm wooden sign, in the colours of the choose board -->
+      <g id="startWait" visibility="hidden" filter="url(#signShadow)">
+        <rect x="214" y="184" width="160" height="60" rx="14" fill="url(#wood)" stroke="#fbe9c8" stroke-width="3.5"/>
+        <rect x="214" y="184" width="160" height="60" rx="14" fill="none" stroke="#7a3a0c" stroke-width="1" transform="translate(0 1)"/>
+        <text id="startMsg" x="294" y="222"></text>
+      </g>
+    </svg>
+    <button class="btn red" id="startBtn"><img src="/img/start-btn.png" alt="">START</button>
+    <!-- the bottom of the tail curl lies over the button, as in the design -->
+    <img id="tailTip" src="/img/tail-tip.png" alt="">
   </div>
-  <p id="conn">Connecting…</p>
-  <a href="/">Portrait version</a>
 </section>
 
-<section id="play" class="hidden">
-  <header>
-    <span class="who" id="who"></span>
-    <span class="info" id="info"></span>
-    <button id="reset">Reset legs</button>
-    <button id="switch">Switch</button>
-  </header>
-  <div id="stage">
-    <div class="leg left" data-slot="0">
-      <h2></h2>
-      <div class="sliders">
-        <div class="slider swing"><span class="end">▲ fwd</span><div class="track"><div class="fill"></div><div class="thumb"></div></div><span class="end">▼ back</span><span class="name">Swing</span><span class="val"></span></div>
-        <div class="slider lift"><span class="end">▲ up</span><div class="track"><div class="fill"></div><div class="thumb"></div></div><span class="end">▼ down</span><span class="name">Lift</span><span class="val"></span></div>
-      </div>
+<!-- ======================= 2. choose a split ======================= -->
+<section id="choose" class="screen hidden">
+  <div class="art">
+    <svg viewBox="0 0 580 282" aria-hidden="true">
+      <image href="/img/choose.png" width="580" height="282"/>
+      <!-- the legend on top of the board shows only this phone's player ("speler 1" or "speler 2"):
+           the legend is covered with plain wood from the same board (further right, same height, so the grain runs on),
+           and this player's half of the legend is moved to the middle. Picture pixels: speler 1 at x 137-244, speler 2 at x 281-390. -->
+      <defs>
+        <filter id="legendSoft" x="-20%" y="-50%" width="140%" height="200%"><feGaussianBlur stdDeviation="1.6"/></filter>
+        <mask id="legendWoodA" maskUnits="userSpaceOnUse"><rect x="131" y="13" width="138" height="32" fill="#fff" filter="url(#legendSoft)"/></mask>
+        <mask id="legendWoodB" maskUnits="userSpaceOnUse"><rect x="258" y="13" width="138" height="32" fill="#fff" filter="url(#legendSoft)"/></mask>
+        <mask id="legendItem" maskUnits="userSpaceOnUse"><rect id="legendItemRect" y="14" width="111" height="30" fill="#fff" filter="url(#legendSoft)"/></mask>
+      </defs>
+      <g id="legendMine" visibility="hidden">
+        <image href="/img/choose.png" width="580" height="282" x="-266" mask="url(#legendWoodA)"/>
+        <image href="/img/choose.png" width="580" height="282" x="-139" mask="url(#legendWoodB)"/>
+        <image id="legendItemImg" href="/img/choose.png" width="580" height="282" mask="url(#legendItem)"/>
+      </g>
+    </svg>
+    <!-- the three cards from the design: FRONT / BACK, LEFT / RIGHT, DIAGONAL -->
+    <button class="btn card" data-split="front_back" style="left:10.17%; width:26.72%"><img src="/img/card-1.png" alt="">FRONT / BACK</button>
+    <button class="btn card" data-split="left_right" style="left:37.76%; width:24.83%"><img src="/img/card-2.png" alt="">LEFT / RIGHT</button>
+    <button class="btn card" data-split="diagonal" style="left:63.28%; width:26.72%; height:73.76%"><img src="/img/card-3.png" alt="">DIAGONAL</button>
+  </div>
+</section>
+
+<!-- ======================= 3. play ======================= -->
+<section id="play" class="screen hidden">
+  <div class="art">
+    <svg id="playArt" viewBox="0 0 598 302">
+      <image href="/img/play-bg.png" width="598" height="302"/>
+      <!-- leg names, made from the words in the design ("Left", "Right", "front", "back") -->
+      <g class="label" data-slot="0"><image class="w1" height="28"/><image class="w2" height="28"/></g>
+      <g class="label" data-slot="1"><image class="w1" height="28"/><image class="w2" height="28"/></g>
+      <!-- timer on the stopwatch -->
+      <text id="timer" x="432.5" y="103.5">5:00</text>
+      <!-- the chameleon: tongue, body (takes the camera colour) and the feet in the player colours -->
+      <g id="tongue" visibility="hidden"><line class="tl" x1="305" y1="66" x2="305" y2="66" stroke="#ec7d95" stroke-width="5" stroke-linecap="round"/>
+        <circle class="tt" cx="305" cy="66" r="7" fill="url(#tip)"/></g>
+      <!-- the four legs (drawn by the page, so they move with the sliders), then the body over their shoulders -->
+      <g id="shadows" fill="#0b2109"></g>
+      <g id="arms"></g>
+      <image id="cham" href="/img/cham.png" x="228" y="50" width="164" height="224"/>
+      <g id="feet"></g>
+      <!-- walking guide: a ghost knob shows where to move the slider next -->
+      <image class="ghost" data-slot="0" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
+      <image class="ghost" data-slot="1" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
+      <!-- slider knobs -->
+      <image class="knob" data-slot="0" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
+      <image class="knob" data-slot="1" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
+    </svg>
+    <div class="hit rail" data-slot="0" aria-label="poot 1"></div>
+    <div class="hit rail" data-slot="1" aria-label="poot 2"></div>
+    <button class="btn" id="bite" aria-label="TONG"><img src="/img/coin.png" alt="">TONG</button>
+    <!-- over the word "camouflage" on the chameleon: takes the colour the camera sees -->
+    <button class="btn" id="camoBtn">camouflage</button>
+    <!-- inside the frame, under TONG: who holds TONG -->
+    <div class="zone" id="zoneLeft">
+      <div class="lamp" id="lampMe"><i></i>jij</div>
+      <div class="lamp" id="lampThem"><i></i>partner</div>
     </div>
-    <div id="center">
-      <div id="view"><svg id="dog" viewBox="-20 0 360 170" preserveAspectRatio="xMidYMid meet" aria-label="Side view of the chameleon Bittle"></svg>
-        <!-- test buttons, only with --colour-buttons; normally the camera sets the colour -->
-        <div id="colours" class="hidden" aria-label="Chameleon colour (test)"><!-- filled by buildColours() --></div></div>
-      <div id="biteRow">
-        <div class="lamp" id="lampMe"><i></i>you</div>
-        <button id="bite">BITE</button>
-        <div class="lamp" id="lampThem"><i></i>partner</div>
-      </div>
-    </div>
-    <div class="leg right" data-slot="1">
-      <h2></h2>
-      <div class="sliders">
-        <div class="slider swing"><span class="end">▲ fwd</span><div class="track"><div class="fill"></div><div class="thumb"></div></div><span class="end">▼ back</span><span class="name">Swing</span><span class="val"></span></div>
-        <div class="slider lift"><span class="end">▲ up</span><div class="track"><div class="fill"></div><div class="thumb"></div></div><span class="end">▼ down</span><span class="name">Lift</span><span class="val"></span></div>
-      </div>
-    </div>
+  </div>
+</section>
+
+<!-- ======================= 4. end ======================= -->
+<section id="end" class="screen hidden">
+  <h1 class="sr">EINDE</h1>
+  <div class="art">
+    <svg viewBox="0 0 585 284" aria-label="De kameleon slaapt op zijn tak"><image href="/img/end.png" width="585" height="284"/></svg>
+    <button class="btn" id="again"><img src="/img/again.png" alt="">opnieuw</button>
   </div>
 </section>
 
 <script>
-// Player's left-hand panel drives the dog's left leg, right-hand panel its right leg.
-// Which legs each role has comes from the server (status.roles); these are the defaults until it arrives.
-const ROLES = {
-  front: { name:'FRONT legs', legs:['FL','FR'], partner:'back' },
-  back:  { name:'BACK legs',  legs:['BL','BR'], partner:'front' },
-};
-const LEG_NAMES = { FL:'Left front', FR:'Right front', BL:'Left back', BR:'Right back' };
-const LEG_COLOR = { L:'var(--legA)', R:'var(--legB)' };   // left legs blue, right legs orange
-const LIFT_SPRINGS_BACK = true;   // let go of the Lift slider and the foot goes back down
+// Kameleon GO! on the horizontal page. The flow, kept the same on both phones by the server:
+//   start (press START, wait for the other player) -> choose a split (START confirms) -> play (5 minutes) -> end -> again.
+// The server gives each phone a seat (player 1 or 2) and holds the split and the timer (status.round).
+// Which legs each role has comes from the server too (status.roles).
+const ROLES = {};                 // role -> legs, from the server
+let SPLITS = { front_back:['front','back'], left_right:['left','right'], diagonal:['diag1','diag2'] };
+const PLAYER_COLOUR = { 1:'#4b30e0', 2:'#2fd0dc' };
 
 const legs = { FL:{swing:0,lift:0}, FR:{swing:0,lift:0}, BL:{swing:0,lift:0}, BR:{swing:0,lift:0} };
-// joint angles the robot gets, as [shoulder, knee], sent by the server (it owns the formula and --legs style)
-let angles = { FL:[42,13], FR:[42,13], BL:[48,12], BR:[48,12] };
-let role = null, ws = null, players = {}, bite = { pressed:[], active:false, cooldown:false };
-let head = 0, headShown = 0, biteHeld = false;   // head angle from the laptop, and the smoothed one we draw
-// Chameleon colour [r, g, b] from the laptop (null = off). It comes from the camera: once the camera has
-// seen the same colour for a second, the chameleon is camouflaged and BITE unlocks (camouflage.done).
-// Test buttons (server --colour-buttons) come from the server too (status.palette) and act like the camera.
-let colour = null, paletteBuilt = false, camouflage = { done:false, busy:false, needed:true };
-let tongueStart = null;   // when the drawn tongue started shooting out (performance.now()), null = in the mouth
-const dragging = {}, dirty = new Set();
-const mine = name => role && ROLES[role].legs.includes(name);
+let ws = null, me = null, full = false, role = null, players = {};
+let round = { seats:[], picked:null, split:null, over:false, remaining:null, length:300 };
+let timerAt = null;               // {secs, t}: remaining seconds at local time t, so the timer counts down between messages
+let bite = { pressed:[], active:false, cooldown:false };
+let biteHeld = false;
+// Chameleon colour [r, g, b] from the laptop (null = none). The camera keeps sending the colour it sees; tapping
+// "camouflage" on the chameleon takes that colour, and then the tongue unlocks (camouflage.done).
+// camouflage.camera: the camera sent a colour in the last few seconds.
+// This page has no test colour buttons (they would not fit in the design); without a camera, use the
+// buttons on the other page (/) or POST /api/colour (see the README).
+let colour = null, camouflage = { done:false, camera:false, needed:true };
+let tongueStart = null;           // when the drawn tongue started shooting out (performance.now()), null = in the mouth
+const dragging = {}, dirty = new Set(), ownUntil = {};   // ownUntil: leg -> time until which server values are ignored
+const mine = name => role && ROLES[role] && ROLES[role].legs.includes(name);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const $ = id => document.getElementById(id);
 const send = obj => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); };
@@ -180,151 +300,303 @@ const send = obj => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)
 // laptop address marked as trusted (see the README), so failing here is normal.
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
+// ================================================================ positions in the design pictures
+// All numbers are pixels in the cut pictures (static/img/), the same units as the viewBox of each screen.
+const PLAY = {
+  label:  [96, 511],                       // centre x of the leg name above each slider (top y 47)
+  track:  { x:[90.5, 515.5], top:96, bottom:239 },   // where the knob centre can go
+  feet:   { FL:[251, 126], FR:[365, 126], BL:[247.5, 181.5], BR:[371.5, 181.5] },   // feet at rest
+  shoulder: { FL:[273, 150], FR:[346, 150], BL:[273, 198], BR:[346, 198] },       // where each leg leaves the body
+  mouth:  [305, 66],                       // the top of the chameleon's snout, where the tongue starts
+};
+// the start chameleon's mouth (it looks to the left): the smile line starts at the front of the snout and runs back
+const START_MOUTH = { front:[190, 114.8], back:[214, 116.6], base:[199, 115.6] };   // base: where the tongue starts, inside
+const ARM_GREEN = [181, 214, 64];          // the green of the legs in the design
+const WORDS = { Left:['w-left', 35], Right:['w-right', 40], front:['w-front', 45], back:['w-back', 39] };   // picture, width
+const LEG_WORDS = { FL:['Left','front'], FR:['Right','front'], BL:['Left','back'], BR:['Right','back'] };
+const NS = 'http://www.w3.org/2000/svg';
+const svgEl = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+
+// the four feet: a ball from the design in the colour of the player who has that leg, with its shadow on the ground
+for (const name in PLAY.feet) {
+  $('feet').appendChild(svgEl('image', { class:'foot', 'data-leg':name, width:29, height:29, 'clip-path':'url(#clipBall)' }));
+  $('shadows').appendChild(svgEl('ellipse', { 'data-leg':name }));
+}
+// the four legs: a dark outline, the green leg and a light edge, like the legs in the design
+for (const name in PLAY.feet) {
+  const g = svgEl('g', { 'data-leg':name, 'stroke-linecap':'round', fill:'none' });
+  g.append(svgEl('path', { class:'out', 'stroke-width':16, stroke:'#2f4a0e' }),
+           svgEl('path', { class:'in', 'stroke-width':12.5 }),
+           svgEl('path', { class:'hi', 'stroke-width':3, stroke:'rgba(255,255,220,.35)', transform:'translate(-1 -1.5)' }));
+  $('arms').appendChild(g);
+}
+// Real buttons: pressed they sink in (and buzz a little on Android), let go they spring back.
+// The page sets .down itself, because :active does not work on every phone.
+document.querySelectorAll('.btn').forEach(b => {
+  b.addEventListener('pointerdown', () => {
+    if (b.disabled) return;
+    b.classList.remove('up'); b.classList.add('down');
+    try { navigator.vibrate && navigator.vibrate(12); } catch (e) {}
+  });
+  const release = () => {
+    if (!b.classList.contains('down') || b.id === 'bite') return;   // TONG is held: setBite() handles it
+    b.classList.remove('down'); b.classList.add('up');
+  };
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, release);
+  b.addEventListener('animationend', () => b.classList.remove('up', 'shake'));
+});
+// Let the press be seen before the screen changes.
+const afterPress = fn => setTimeout(fn, 160);
+
+// ---------- the start chameleon sticks its tongue out now and then ----------
+let startTongue = 0, startAnimating = false, asked = false;   // asked: START pressed, waiting for a seat
+let sweeping = false;
+// Like a real chameleon: the mouth opens a little at the front and the tongue shoots out of it in a flash,
+// sagging a bit under its own weight, with a round sticky tip; then it is pulled back in more slowly.
+function setStartTongue(len) {
+  const g = $('startTongue');
+  if (len <= 0) { g.setAttribute('visibility', 'hidden'); return; }
+  const { front:[fx, fy], back:[kx, ky], base:[bx, by] } = START_MOUTH;
+  // the open mouth: a dark gap along the smile line, widest at the front, closed at the back
+  const o = Math.min(1, len / 12), f = n => n.toFixed(2);
+  const upper = `Q ${fx + 6} ${f(fy - 4.4 * o)} ${fx - 0.6} ${f(fy - 4 * o)}`;          // back -> front
+  const lower = `Q ${fx + 6} ${f(fy + 1 + 4.8 * o)} ${kx} ${ky}`;                      // front -> back
+  const lowFront = `${fx - 0.6} ${f(fy + 4.2 * o)}`;
+  const mouth = `M${kx} ${ky} ${upper} Q ${fx - 2} ${fy} ${lowFront} ${lower} Z`;
+  g.querySelectorAll('.mouthShape').forEach(p => p.setAttribute('d', mouth));
+  g.querySelector('.lips').setAttribute('d', `M${kx} ${ky} ${upper} M${lowFront} ${lower}`);
+  g.querySelector('.lipShine').setAttribute('d', `M${fx + 1} ${f(fy + 1.4 + 4.2 * o)} Q ${fx + 6} ${f(fy + 2.2 + 4.6 * o)} ${kx - 4} ${ky + 1.4}`);
+  $('tongueClip').querySelector('.mouthShape').setAttribute('d', mouth);
+  // the tongue: from inside the mouth to the tip, out to the left
+  const x = fx - len, sag = Math.min(9, len * 0.08), y = fy + sag * 0.6;
+  const d = `M${bx} ${by} L ${fx} ${fy} Q ${(fx + x) / 2} ${fy + sag} ${x} ${y}`;
+  g.setAttribute('visibility', 'visible');
+  g.querySelectorAll('.tl').forEach(p => p.setAttribute('d', d));
+  g.querySelector('.hl').setAttribute('d', `M${fx - 2} ${fy - 1.2} Q ${(fx + x) / 2} ${fy + sag - 1.4} ${x + 6} ${y - 1.4}`);
+  const r = Math.min(6, 2.4 + len * 0.12);                 // the tip swells as it comes out
+  const tt = g.querySelector('.tt'); tt.setAttribute('cx', x); tt.setAttribute('cy', y); tt.setAttribute('r', r);
+  const cup = g.querySelector('.cup'); cup.setAttribute('cx', x - r * 0.35); cup.setAttribute('cy', y); cup.setAttribute('rx', r * 0.35); cup.setAttribute('ry', r * 0.5);
+  const sh = g.querySelector('.shine'); sh.setAttribute('cx', x + r * 0.25); sh.setAttribute('cy', y - r * 0.45);
+}
+function animateStart(t) {
+  if ($('start').classList.contains('hidden')) { startAnimating = false; return; }
+  startAnimating = true;
+  if (!sweeping) {
+    // every 3.4 s: out in 0.09 s (fast, slowing at the end), 0.3 s out, back in 0.35 s
+    const p = (t / 1000) % 3.4, L = 70;
+    startTongue = p < 0.09 ? L * (1 - (1 - p / 0.09) ** 3) : p < 0.39 ? L : p < 0.74 ? L * (1 - ((p - 0.39) / 0.35) ** 2) : 0;
+  }
+  setStartTongue(startTongue);
+  requestAnimationFrame(animateStart);
+}
+
+// ================================================================ connection
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen = () => { $('conn').textContent = 'Connected to the laptop.'; if (role) send({type:'join', role}); };
-  ws.onclose = () => { $('conn').textContent = 'Lost the laptop, retrying…'; $('info').textContent = 'Reconnecting…';
-                       setTimeout(connect, 1000); };
+  ws.onopen = () => { if (me) send({type:'ready', player:me}); render(); };
+  ws.onclose = () => { setTimeout(connect, 1000); };
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
+    if (msg.type === 'seat') { me = msg.player; full = msg.player == null; asked = false; render(); return; }
+    if (msg.type === 'toast') { $('camoBtn').classList.remove('shake'); void $('camoBtn').offsetWidth; $('camoBtn').classList.add('shake'); return; }
     if (msg.type !== 'status') return;
     players = msg.players || {};
-    if (msg.roles) for (const r in ROLES) if (msg.roles[r]) ROLES[r].legs = msg.roles[r];
-    if (msg.angles) angles = msg.angles;
+    if (msg.roles) for (const r in msg.roles) ROLES[r] = { legs: msg.roles[r] };
     if (msg.bite) {
-      if (msg.bite.active && !bite.active) tongueStart = performance.now();   // BITE just fired: shoot the tongue
+      if (msg.bite.active && !bite.active) tongueStart = performance.now();   // the tongue just fired: draw it
       bite = msg.bite;
     }
-    if (typeof msg.head === 'number') head = msg.head;
     colour = msg.colour || null;
     if (msg.camouflage) camouflage = msg.camouflage;
-    if (!paletteBuilt && msg.palette && msg.palette.length) {
-      buildColours(msg.palette); paletteBuilt = true; $('colours').classList.remove('hidden');
+    if (msg.round) {
+      round = msg.round; SPLITS = msg.round.splits || SPLITS;
+      timerAt = round.remaining == null ? null : { secs: round.remaining, t: performance.now() };
+      if (me && !round.seats.includes(me)) send({type:'ready', player:me});   // the laptop restarted: sit down again
     }
-    for (const name in msg.legs) if (!mine(name) || !dragging[name]) legs[name] = msg.legs[name];
+    // Own legs: while you drag and just after, the page knows better than the server (its message may still be
+    // about an older position, and would otherwise undo the foot going down when you let go).
+    const now = performance.now();
+    for (const name in msg.legs) if (!mine(name) || (!dragging[name] && now > (ownUntil[name] || 0))) legs[name] = msg.legs[name];
     render();
   };
 }
 connect();
 
-function join(r) {
-  role = r;
-  const R = ROLES[r];
-  document.documentElement.style.setProperty('--side', r === 'front' ? 'var(--legA)' : 'var(--legB)');
-  $('who').textContent = R.name;
-  document.querySelectorAll('.leg').forEach(panel => {
-    const name = R.legs[panel.dataset.slot];
-    panel.style.setProperty('--col', LEG_COLOR[name[1]]);
-    panel.querySelector('h2').textContent = LEG_NAMES[name] + ' leg';
-  });
-  $('pick').classList.add('hidden');
-  $('play').classList.remove('hidden');
+// ================================================================ screens
+function show(id) {
+  for (const s of ['start', 'choose', 'play', 'end']) $(s).classList.toggle('hidden', s !== id);
+}
+function currentScreen() {
+  if (!me || sweeping) return 'start';
+  if (round.over) return 'end';
+  if (round.split) return 'play';
+  if (round.seats.length < 2) return 'start';   // waiting for the other player
+  return 'choose';
+}
+let lastScreen = null;
+function render() {
+  const screen = currentScreen();
+  if (screen !== lastScreen) {
+    show(screen); lastScreen = screen;
+    if (screen === 'start' && !startAnimating) requestAnimationFrame(animateStart);
+  }
+  // which role this phone plays: player 1 gets the first role of the split, player 2 the second
+  const wantRole = round.split && me ? SPLITS[round.split][me - 1] : null;
+  if (wantRole && wantRole !== role && ROLES[wantRole]) { role = wantRole; guideStep = 0; send({type:'join', role}); labelSliders(); }
+
+  if (screen === 'start') {
+    const waiting = !!me || full;
+    $('startBtn').classList.toggle('hidden', !!me || asked || sweeping);
+    $('startWait').setAttribute('visibility', waiting ? 'visible' : 'hidden');
+    $('startMsg').textContent = full ? 'Al 2 spelers' : 'Wachten op partner';
+    $('startMsg').classList.toggle('pulse', !full);
+  }
+  if (screen === 'choose') {
+    guideStep = 0;                         // every round the walking guide starts at its first step
+    // only this phone's player in the legend, moved to the middle of the board (x 263.5)
+    const shift = me === 1 ? 73 : -72;
+    $('legendItemImg').setAttribute('x', shift);
+    $('legendItemRect').setAttribute('x', (me === 1 ? 137 : 281) + shift - 2);
+    $('legendMine').setAttribute('visibility', me ? 'visible' : 'hidden');
+    document.querySelectorAll('.card').forEach(c => c.classList.toggle('on', c.dataset.split === round.picked));
+  }
+  if (screen === 'play') renderPlay();
+}
+
+// ---------------------------------------------------------------- 1. start
+$('startBtn').onclick = () => {
+  goLandscape();      // must happen right in the click, browsers only allow fullscreen then
+  afterPress(startSweep);
+};
+function startSweep() {
+  if (sweeping || asked || me) return;      // tapped twice
   document.body.classList.add('playing');
-  send({type:'join', role});
-  goLandscape();
+  // the tongue shoots across the screen to the next one
+  sweeping = true; full = false;
   render();
+  const t0 = performance.now();
+  (function sweep() {      // only the picture; the timer below moves on even when the browser draws no frames
+    if (!sweeping) return;
+    startTongue = 60 + Math.min(1, (performance.now() - t0) / 380) * 300;
+    requestAnimationFrame(sweep);
+  })();
+  setTimeout(() => {
+    sweeping = false; startTongue = 0; asked = true;
+    send({type:'ready'});
+    render();
+  }, 400);
 }
 async function goLandscape() {
   // Android Chrome only locks orientation in fullscreen; iOS ignores both, the rotate hint covers it.
   try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen(); } catch (e) {}
   try { await screen.orientation.lock('landscape'); } catch (e) {}
 }
-document.querySelectorAll('#pick button[data-role]').forEach(b => b.onclick = () => join(b.dataset.role));
-$('switch').onclick = () => {
-  setBite(false);
-  $('play').classList.add('hidden'); $('pick').classList.remove('hidden');
-  document.body.classList.remove('playing');
-  try { document.exitFullscreen(); } catch (e) {}
-};
-$('reset').onclick = () => send({type:'reset'});
 
-// ---------- sliders: relative drag, the leg never jumps when you touch the track ----------
-document.querySelectorAll('.leg').forEach(panel => {
-  panel.querySelectorAll('.slider').forEach(slider => {
-    const track = slider.querySelector('.track');
-    const isLift = slider.classList.contains('lift');
-    let start = null;
-    const legName = () => ROLES[role].legs[panel.dataset.slot];
-    track.addEventListener('pointerdown', e => {
-      if (!role) return;
-      e.preventDefault();
-      try { track.setPointerCapture(e.pointerId); } catch (err) {}
-      const leg = legName();
-      start = { y:e.clientY, value: isLift ? legs[leg].lift : legs[leg].swing, leg };
-      dragging[leg] = (dragging[leg] || 0) + 1;
-      slider.classList.add('active'); panel.classList.add('busy');
-    });
-    track.addEventListener('pointermove', e => {
-      if (!start) return;
-      const usable = track.clientHeight - 44;              // thumb travel in px
-      const leg = legs[start.leg];
-      const delta = (start.y - e.clientY) / usable;        // up is positive
-      if (isLift) leg.lift = clamp(start.value + delta, 0, 1);
-      else leg.swing = clamp(start.value + delta * 2, -1, 1);
-      dirty.add(start.leg); render();
-    });
-    const end = () => {
-      if (!start) return;
-      dragging[start.leg]--;
-      if (isLift && LIFT_SPRINGS_BACK) { legs[start.leg].lift = 0; dirty.add(start.leg); }
-      start = null; slider.classList.remove('active');
-      if (!panel.querySelector('.slider.active')) panel.classList.remove('busy');
-      render();
-    };
-    track.addEventListener('pointerup', end);
-    track.addEventListener('pointercancel', end);
-  });
+// ---------------------------------------------------------------- 2. choose
+// The cards in the design show speler 1 in dark blue and speler 2 in light blue, the same as the server's SPLITS.
+// tapping a card starts the round with that split right away (after the press animation)
+document.querySelectorAll('.card').forEach(c => c.onclick = () => {
+  send({type:'pick', split:c.dataset.split});
+  afterPress(() => send({type:'confirm'}));
 });
 
-// ---------- BITE: fires only when both players press together ----------
+// ---------------------------------------------------------------- 3. play
+function labelSliders() {
+  document.querySelectorAll('#playArt .label').forEach(g => {
+    const [a, b] = LEG_WORDS[ROLES[role].legs[g.dataset.slot]], gap = 5;
+    const wa = WORDS[a][1], wb = WORDS[b][1], x = PLAY.label[g.dataset.slot] - (wa + gap + wb) / 2;
+    const w1 = g.querySelector('.w1'), w2 = g.querySelector('.w2');
+    w1.setAttribute('href', `/img/${WORDS[a][0]}.png`); w1.setAttribute('x', x); w1.setAttribute('y', 46); w1.setAttribute('width', wa);
+    w2.setAttribute('href', `/img/${WORDS[b][0]}.png`); w2.setAttribute('x', x + wa + gap); w2.setAttribute('y', 46); w2.setAttribute('width', wb);
+  });
+}
+// One slider per leg: drag up to swing the leg forward (the foot lifts while it goes up),
+// drag down to swing it back with the foot on the floor (that pushes the chameleon forward).
+// Like a real slider: the knob goes to where you touch the rail and then follows your finger.
+// Grab the knob itself and it does not jump (it keeps the spot where you took it).
+const picY = e => { const r = $('playArt').getBoundingClientRect(); return (e.clientY - r.top) / r.height * 302; };   // finger y in picture pixels
+const swingAt = y => clamp((PLAY.track.bottom - y) / (PLAY.track.bottom - PLAY.track.top) * 2 - 1, -1, 1);
+const knobY = swing => PLAY.track.bottom - (swing + 1) / 2 * (PLAY.track.bottom - PLAY.track.top);
+document.querySelectorAll('.rail').forEach(rail => {
+  let start = null;
+  const knob = document.querySelector(`#playArt .knob[data-slot="${rail.dataset.slot}"]`);
+  const moveTo = (y) => {
+    const leg = legs[start.leg], swing = swingAt(y + start.offset);
+    // the foot is up while the leg swings forward (slider up), down on the floor while it pushes back
+    if (swing > leg.swing + 0.01) leg.lift = 1; else if (swing < leg.swing - 0.01) leg.lift = 0;
+    leg.swing = swing;
+    dirty.add(start.leg); renderPlay();
+  };
+  rail.addEventListener('pointerdown', e => {
+    if (!role) return;
+    e.preventDefault();
+    try { rail.setPointerCapture(e.pointerId); } catch (err) {}
+    const leg = ROLES[role].legs[rail.dataset.slot], y = picY(e), ky = knobY(legs[leg].swing);
+    start = { leg, offset: Math.abs(y - ky) < 24 ? ky - y : 0 };
+    dragging[leg] = true; knob.classList.add('grab');
+    try { navigator.vibrate && navigator.vibrate(8); } catch (err) {}
+    moveTo(y);
+  });
+  rail.addEventListener('pointermove', e => { if (start) moveTo(picY(e)); });
+  const end = () => {
+    if (!start) return;
+    dragging[start.leg] = false; legs[start.leg].lift = 0; dirty.add(start.leg);
+    ownUntil[start.leg] = performance.now() + 500;
+    knob.classList.remove('grab');
+    start = null; renderPlay();
+  };
+  rail.addEventListener('pointerup', end);
+  rail.addEventListener('pointercancel', end);
+});
+
+// the tongue: fires only when both players press together, and only when camouflaged
 function setBite(down) {
   if (down === biteHeld) return;
   biteHeld = down;
-  $('bite').classList.toggle('down', down);
+  const b = $('bite');
+  b.classList.toggle('down', down);
+  if (!down) b.classList.add('up');
+  // still locked: the coin shakes "not yet"
+  if (down && camouflage.needed && !camouflage.done) b.classList.add('shake');
   send({type:'bite', pressed:down});
-  render();
+  renderPlay();
 }
 $('bite').addEventListener('pointerdown', e => { e.preventDefault(); try { $('bite').setPointerCapture(e.pointerId); } catch (err) {} setBite(true); });
 $('bite').addEventListener('pointerup', () => setBite(false));
 $('bite').addEventListener('pointercancel', () => setBite(false));
 $('bite').addEventListener('contextmenu', e => e.preventDefault());
 
-// ---------- chameleon colour ----------
-const rgbCss = rgb => `rgb(${rgb.join(',')})`;
-const hexToRgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-function buildColours(palette) {
-  const box = $('colours');
-  const add = (el, title, onclick) => {
-    el.className = 'swatch ' + el.className; el.title = title; el.setAttribute('aria-label', title);
-    if (onclick) el.onclick = onclick;
-    box.appendChild(el);
-  };
-  for (const c of palette) {
-    const b = document.createElement('button');
-    b.style.background = rgbCss(c.rgb); b.dataset.rgb = c.rgb.join();
-    add(b, c.name, () => send({type:'colour', rgb:c.rgb}));
-  }
-  const custom = document.createElement('label');   // any other colour: the phone's own colour picker
-  custom.className = 'custom';
-  custom.innerHTML = '<input type="color" value="#ff8a4f" aria-label="Pick any colour">';
-  custom.querySelector('input').addEventListener('change', e => send({type:'colour', rgb:hexToRgb(e.target.value)}));
-  add(custom, 'Pick any colour');
-  const off = document.createElement('button');
-  off.className = 'off';
-  off.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-  add(off, 'LEDs off', () => send({type:'colour', rgb:null}));
+// camouflage: like RECOGNIZE on main, the laptop takes the colour the camera sees now (and unlocks TONG).
+// No camera colour yet: the laptop sends a toast and the button shakes "not yet".
+$('camoBtn').addEventListener('click', () => send({type:'recognize'}));
+
+// ---------- walking guide: ghost knobs show where to move your sliders to walk ----------
+// The same idea as the guide on main's old horizontal page, made for one slider per leg: slider up = the foot lifts
+// and swings forward, slider down = the foot is on the floor and pushes back (that moves the body forward).
+// Per player: the first leg up, the second leg up, then both down. Each player follows their own steps, so nobody
+// waits for the partner. Player 1 starts with their first leg; player 2 with the leg diagonal to it when they have
+// it, so at the same pace the legs in the air are diagonal partners. Every other round the other leg goes first,
+// so the chameleon walks straight. No texts (the play screen has none): only the ghosts and a short buzz.
+const GUIDE_FORWARD = 0.6;    // swing target for "up" (-1 = slider at the bottom, 1 = at the top)
+const GUIDE_BACK = -0.6;      // swing target for "both down"
+const GUIDE_ROOM = 0.12;      // how close the slider has to come to the ghost
+const DIAGONAL = { FL:'BR', BR:'FL', FR:'BL', BL:'FR' };
+let guideStep = 0;            // steps done since the round started; 3 steps make one round
+function guideSteps(n) {
+  const [a, b] = ROLES[role].legs, p1First = ROLES[SPLITS[round.split][0]].legs[0];
+  let first = me === 1 ? a : (ROLES[role].legs.includes(DIAGONAL[p1First]) ? DIAGONAL[p1First] : a);
+  let second = first === a ? b : a;
+  if (n % 2) [first, second] = [second, first];
+  return [[[first, GUIDE_FORWARD]], [[second, GUIDE_FORWARD]], [[first, GUIDE_BACK], [second, GUIDE_BACK]]];
 }
-function renderColours() {
-  if (colour) $('view').style.setProperty('--cham', rgbCss(colour));
-  else $('view').style.removeProperty('--cham');            // LEDs off: the usual green
-  if (!paletteBuilt) return;
-  const now = colour ? colour.join() : null;
-  let matched = false;
-  document.querySelectorAll('.swatch[data-rgb]').forEach(b => {
-    const on = b.dataset.rgb === now; b.classList.toggle('on', on); matched ||= on;
-  });
-  document.querySelector('.swatch.custom').classList.toggle('on', !!colour && !matched);
-  document.querySelector('.swatch.off').classList.toggle('on', !colour);
+const reached = ([name, goal]) => goal > 0 ? legs[name].swing >= goal - GUIDE_ROOM : legs[name].swing <= goal + GUIDE_ROOM;
+function updateGuide() {   // moves on as soon as every target of the step is reached
+  const step = () => guideSteps(Math.floor(guideStep / 3))[guideStep % 3];
+  for (let n = 0; n < 3 && step().every(reached); n++) {
+    guideStep++;
+    try { navigator.vibrate && navigator.vibrate(12); } catch (err) {}
+  }
+  return step();
 }
 
 // send leg updates at most ~20 times a second
@@ -333,72 +605,103 @@ setInterval(() => {
   dirty.clear();
 }, 50);
 
-function render() {
-  if (!role) {
-    for (const r in ROLES) { const n = players[r] || 0; $('cnt-' + r).textContent = n ? `${n} playing` : 'free'; }
-    return;
-  }
-  const partner = ROLES[role].partner;
-  $('info').textContent = players[partner] ? `${ROLES[partner].name} player is here` : `Waiting for ${ROLES[partner].name}…`;
-  document.querySelectorAll('.leg').forEach(panel => {
-    const name = ROLES[role].legs[panel.dataset.slot];
-    const leg = legs[name];
-    const [sh, kn] = angles[name];
-    panel.querySelectorAll('.slider').forEach(slider => {
-      const isLift = slider.classList.contains('lift');
-      const track = slider.querySelector('.track');
-      const frac = isLift ? leg.lift : (leg.swing + 1) / 2;    // 0 = bottom, 1 = top
-      const usable = track.clientHeight - 44;
-      const y = 22 + usable * (1 - frac);
-      slider.querySelector('.thumb').style.top = y + 'px';
-      const fill = slider.querySelector('.fill');
-      const ref = isLift ? 22 + usable : 22 + usable / 2;       // lift fills from the bottom, swing from the middle
-      fill.style.top = Math.min(y, ref) + 'px';
-      fill.style.height = Math.abs(ref - y) + 'px';
-      slider.classList.toggle('raised', isLift && leg.lift > 0.05);
-      slider.querySelector('.val').textContent = isLift ? `knee ${kn}°` : `shoulder ${sh}°`;
-    });
+function renderPlay() {
+  if (!role || !ROLES[role]) return;
+  document.querySelectorAll('#playArt .knob').forEach(k => {
+    const slot = k.dataset.slot, leg = legs[ROLES[role].legs[slot]];
+    const y = knobY(leg.swing);
+    k.setAttribute('x', PLAY.track.x[slot] - 19.5); k.setAttribute('y', (y - 19.5).toFixed(1));
+    k.classList.toggle('lifted', leg.lift > 0.3);
   });
+  const step = updateGuide();
+  document.querySelectorAll('#playArt .ghost').forEach(g => {
+    const target = step.find(([name]) => name === ROLES[role].legs[g.dataset.slot]);
+    g.classList.toggle('show', !!target && !reached(target));
+    if (target) { g.setAttribute('x', PLAY.track.x[g.dataset.slot] - 19.5); g.setAttribute('y', (knobY(target[1]) - 19.5).toFixed(1)); }
+  });
+  const partnerRole = SPLITS[round.split][2 - me];
   $('lampMe').classList.toggle('on', biteHeld);
-  $('lampThem').classList.toggle('on', bite.pressed.includes(partner));
-  $('bite').classList.toggle('cool', bite.cooldown && !bite.active);
+  $('lampThem').classList.toggle('on', bite.pressed.includes(partnerRole));
+  $('lampThem').lastChild.textContent = players[partnerRole] ? 'partner' : 'weg…';
   const locked = camouflage.needed && !camouflage.done;   // the tongue needs camouflage first
   $('bite').classList.toggle('locked', locked);
-  $('bite').title = locked ? 'Camouflage first: show the camera a colour' : 'Press together with your partner';
-  renderColours();
+  $('bite').classList.toggle('cool', bite.cooldown && !bite.active && !locked);
+  $('bite').classList.toggle('fire', bite.active);
+  $('bite').title = locked ? 'Eerst camoufleren: tik op camouflage' : 'Samen indrukken';
+  $('camoBtn').classList.toggle('ask', locked);
+  $('camoBtn').classList.toggle('done', camouflage.done);
+  $('camoBtn').style.setProperty('--camo', colour ? rgbCss(colour) : '#fff');
+  $('camoBtn').title = camouflage.camera ? 'Neem de kleur van de camera' : 'Nog geen kleur van de camera';
+  showChameleonColour(colour);
 }
 
-// ---------- live side view of the chameleon Bittle (head on the right) ----------
-const HIP = { F:[222, 82], B:[98, 82] };
-const THIGH = 44, SHIN = 48;
-const rad = d => d * Math.PI / 180;
-function legPath(name) {
-  // Schematic OpenCat convention: shoulder 0 = thigh straight down, bigger angle swings it back;
-  // knee 0 = shin at 90° to the thigh, a negative knee folds it.
-  const [sh, kn] = angles[name];
-  const far = name[1] === 'R';                       // we look at the dog's left side, right legs are behind
-  const [hx, hy] = HIP[name[0]]; const ox = far ? 8 : 0, oy = far ? -4 : 0;
-  const a1 = rad(sh);
-  const kx = hx + ox - Math.sin(a1) * THIGH, ky = hy + oy + Math.cos(a1) * THIGH;
-  const a2 = a1 - rad(90 + kn);
-  const fx = kx - Math.sin(a2) * SHIN, fy = ky + Math.cos(a2) * SHIN;
-  return { hx:hx + ox, hy:hy + oy, kx, ky, fx, fy, far };
+// ---------- chameleon colour ----------
+const rgbCss = rgb => `rgb(${rgb.join(',')})`;
+function rgbToHsl([r, g, b]) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+  if (!d) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, s, l];
 }
-function drawLeg(name) {
-  const p = legPath(name);
-  const lifted = legs[name].lift > 0.3;
-  const col = LEG_COLOR[name[1]];
-  const op = mine(name) ? 1 : 0.4;
-  const w = p.far ? 7 : 9;
-  return `<g opacity="${op}">
-    <polyline points="${p.hx},${p.hy} ${p.kx},${p.ky} ${p.fx},${p.fy}" fill="none" stroke="${col}" stroke-width="${w}"
-      stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="${p.kx}" cy="${p.ky}" r="${w/2+1}" fill="#14161a" stroke="${col}" stroke-width="2"/>
-    <circle cx="${p.fx}" cy="${p.fy}" r="${w/2+2}" fill="${lifted ? 'var(--up)' : col}"/>
-  </g>`;
+function hslToRgb(h, s, l) {
+  const a = s * Math.min(l, 1 - l), f = n => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  return [f(0), f(8), f(4)].map(v => Math.round(v * 255));
 }
-// The tongue shoots out fast when BITE fires, stays out a moment, and is pulled back in.
-const TONGUE = { out:0.12, hold:0.45, back:0.8, length:36 };   // seconds since the bite, and length in drawing units
+// Recolour the picture's chameleon to the camera colour, pixel by pixel: only the green skin changes, its light and
+// shadow stay (lighter and darker than the body green stay lighter and darker). Eyes, cheeks, text and feet keep their colour.
+const chamPixels = new Promise(resolve => {
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    const data = g.getImageData(0, 0, c.width, c.height), d = data.data;
+    // take out the blue balls of the picture (the page draws its own feet there), and find the usual green of the
+    // skin: the average saturation and lightness of all skin pixels
+    let n = 0, ss = 0, sl = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (!d[i + 3]) continue;
+      const [h, s, l] = rgbToHsl([d[i], d[i + 1], d[i + 2]]);
+      if (h >= 170 && h <= 270 && s >= 0.35) { d[i + 3] = 0; continue; }
+      if (h >= 45 && h <= 150 && s >= 0.2) { n++; ss += s; sl += l; }
+    }
+    g.putImageData(data, 0, 0);
+    $('cham').setAttribute('href', c.toDataURL());
+    resolve({ c, data, body: n ? [ss / n, sl / n] : [0.66, 0.55] });
+  };
+  img.src = '/img/cham.png';
+});
+const tinted = {};                         // 'r,g,b' -> data URL, so each colour is made once
+async function tintChameleon(rgb) {
+  const key = rgb.join();
+  if (tinted[key]) return tinted[key];
+  const { c, data, body } = await chamPixels;
+  const out = new ImageData(new Uint8ClampedArray(data.data), data.width, data.height), d = out.data;
+  const [th, ts, tl] = rgbToHsl(rgb), [bs, bl] = body;
+  for (let i = 0; i < d.length; i += 4) {
+    if (!d[i + 3]) continue;
+    const [h, s, l] = rgbToHsl([d[i], d[i + 1], d[i + 2]]);
+    if (h < 45 || h > 150 || s < 0.2) continue;                // not the green skin
+    const nl = l < bl ? tl * l / bl : tl + (1 - tl) * (l - bl) / (1 - bl);
+    const [r, g, b] = hslToRgb(th, clamp(ts * s / bs, 0, 1), clamp(nl, 0, 1));
+    d[i] = r; d[i + 1] = g; d[i + 2] = b;
+  }
+  const cc = document.createElement('canvas'); cc.width = c.width; cc.height = c.height;
+  cc.getContext('2d').putImageData(out, 0, 0);
+  return tinted[key] = cc.toDataURL();
+}
+let chamShown = null;                      // the colour the drawn chameleon has now
+async function showChameleonColour(rgb) {
+  const key = rgb ? rgb.join() : null;
+  if (key === chamShown) return;
+  chamShown = key;
+  const href = rgb ? await tintChameleon(rgb) : (await chamPixels).c.toDataURL();
+  if (chamShown === key) $('cham').setAttribute('href', href);
+}
+
+// ---------- the drawn tongue: out fast when the tongue fires, a moment out, pulled back in ----------
+const TONGUE = { out:0.12, hold:0.45, back:0.8 };   // seconds since the bite
 function tongueOut(t) {   // 0 = in the mouth, 1 = all the way out
   if (t < TONGUE.out) return 1 - (1 - t / TONGUE.out) ** 3;           // fast out, slowing at the end
   if (t < TONGUE.hold) return 1;
@@ -406,59 +709,90 @@ function tongueOut(t) {   // 0 = in the mouth, 1 = all the way out
   return 0;
 }
 function drawTongue() {
-  if (tongueStart === null) return '';
+  if (tongueStart === null) return 0;
   const t = (performance.now() - tongueStart) / 1000;
-  if (t >= TONGUE.back) { tongueStart = null; return ''; }
-  const x0 = 292, y0 = 71;                                  // the mouth, near the tip of the snout
-  const x1 = x0 + 6 + TONGUE.length * tongueOut(t), y1 = 73;
-  return `<line x1="${x0}" y1="${y0}" x2="${x1.toFixed(1)}" y2="${y1}" stroke="var(--tongue)" stroke-width="5" stroke-linecap="round"/>` +
-         `<circle cx="${x1.toFixed(1)}" cy="${y1}" r="6.5" fill="var(--tongue)"/>` +              // the sticky tip
-         `<circle cx="${(x1 + 1.5).toFixed(1)}" cy="${y1 - 1.5}" r="1.6" fill="#fff" opacity=".6"/>`;
+  if (t >= TONGUE.back) { tongueStart = null; return 0; }
+  return tongueOut(t);
 }
-function drawDog() {
-  // the laptop sends the head angle ~10x a second; ease towards it so the turn looks smooth
-  headShown += (head - headShown) * 0.35;
-  if (Math.abs(head - headShown) < 0.3) headShown = head;
-  const turn = rad(headShown);
-  const groundY = 144;   // where a front foot stands in the neutral pose (shoulder 42, knee 13)
-  let s = `<line x1="0" y1="${groundY}" x2="320" y2="${groundY}" stroke="#3b424e" stroke-width="2"/>`;
-  s += ['FR', 'BR'].map(drawLeg).join('');                                       // far legs first
-  // tail curl, body, crest
-  s += `<path d="M86 76 C 50 70, 30 90, 40 108 C 48 122, 70 116, 64 102 C 60 94, 50 98, 54 104" fill="none" stroke="var(--cham)" stroke-width="7" stroke-linecap="round"/>`;
-  s += `<rect x="80" y="56" width="160" height="38" rx="18" fill="var(--cham)"/>`;
-  s += `<path d="M96 57 L104 46 L112 57 L120 46 L128 57 L136 46 L144 57 L152 46 L160 57 L168 46 L176 57 L184 46 L192 57 L200 46 L208 57 L216 46 L224 57" fill="var(--cham-dark)"/>`;
-  // head with casque and big eye; when it turns we see it foreshortened (squashed sideways from the neck)
-  const squash = Math.max(0.12, Math.abs(Math.cos(turn)));
-  const facing = Math.cos(turn) < 0 ? -1 : 1;                  // past 90 degrees it points backwards
-  s += `<g transform="translate(234 72) scale(${(squash * facing).toFixed(3)} 1) translate(-234 -72)">`;
-  s += drawTongue();   // before the head, so it comes out of the mouth
-  s += `<path d="M232 60 L262 36 L300 56 L300 74 L268 88 L234 88 Z" fill="var(--cham)"/>`;
-  s += `<circle cx="276" cy="58" r="10" fill="var(--cham-dark)"/><circle cx="278" cy="57" r="5.5" fill="#14161a"/><circle cx="280" cy="55" r="1.8" fill="#fff"/>`;
-  s += `<line x1="268" y1="74" x2="300" y2="68" stroke="#1f6e3b" stroke-width="2"/>`;
-  s += `</g>`;
-  // top-view dial: grey arc = everything the head servo can reach, arrow = where it points now
-  const cx = 34, cy = 50, r = 20, lim = rad(120);
-  const pt = (a, rr) => `${(cx + Math.sin(a) * rr).toFixed(1)} ${(cy - Math.cos(a) * rr).toFixed(1)}`;
-  const active = bite.active || Math.abs(headShown) > 0.5;
-  s += `<path d="M ${pt(-lim, r)} A ${r} ${r} 0 1 1 ${pt(lim, r)}" fill="none" stroke="#3b424e" stroke-width="5" stroke-linecap="round"/>`;
-  s += `<line x1="${cx}" y1="${cy}" x2="${pt(turn, r).split(' ')[0]}" y2="${pt(turn, r).split(' ')[1]}" stroke="${active ? 'var(--tongue)' : 'var(--muted)'}" stroke-width="3" stroke-linecap="round"/>`;
-  s += `<circle cx="${cx}" cy="${cy}" r="4" fill="var(--cham)"/>`;
-  s += `<text x="${cx}" y="${cy + r + 14}" fill="var(--muted)" font-size="9" text-anchor="middle" font-family="system-ui">head ${Math.round(headShown)}°</text>`;
-  s += ['FL', 'BL'].map(drawLeg).join('');                                       // near legs on top
-  s += `<text x="160" y="22" fill="var(--muted)" font-size="11" text-anchor="middle" font-family="system-ui">`
-     + `<tspan fill="var(--legA)">●</tspan> left legs   <tspan fill="var(--legB)">●</tspan> right legs   faded = partner</text>`;
-  // camouflage status: what the players are waiting for before BITE works
-  const note = bite.active ? null
-    : camouflage.done ? ['Camouflaged! BITE is ready', 'var(--up)']
-    : camouflage.busy ? ['Camouflaging…', 'var(--text)']
-    : camouflage.needed ? ['Show the camera a colour', 'var(--muted)'] : null;
-  if (note) s += `<text x="160" y="40" fill="${note[1]}" font-size="11" font-weight="700" text-anchor="middle" font-family="system-ui">${note[0]}</text>`;
-  if (bite.active) s += `<text x="160" y="40" fill="var(--tongue)" font-size="14" font-weight="800" text-anchor="middle" font-family="system-ui">HEAD SWEEP!</text>`;
-  $('dog').innerHTML = s;
-  requestAnimationFrame(drawDog);
+
+// ---------- live drawing and timer, every frame ----------
+// The legs follow the sliders: each foot moves straight up and down on the screen (slider up = the foot swings
+// forward, towards the head; down = backwards), the same as swing in the server. A lifted foot folds the leg a bit,
+// comes up towards you (bigger, glowing) and leaves its shadow on the ground. legShown eases towards the
+// real value, so the partner's legs (which arrive ~20 times a second) move smoothly too.
+const LEG_STEP = 20;                       // picture pixels a foot moves up (swing +1) or down (swing -1)
+function legPose(name, swing, lift) {
+  const [sx, sy] = PLAY.shoulder[name], [rx, ry] = PLAY.feet[name];
+  // the foot moves straight up (forward, slider up) and straight down (back, slider down);
+  // a lifted foot is pulled a little in towards the body
+  const foot = [rx + (sx - rx) * 0.12 * lift, ry - swing * LEG_STEP];
+  const len = Math.hypot(foot[0] - sx, foot[1] - sy), ux = (foot[0] - sx) / len, uy = (foot[1] - sy) / len;
+  // the elbow bends like a chameleon's: front elbows point back, back knees point forward
+  let px = -uy, py = ux;
+  if ((name[0] === 'F') !== (py > 0)) { px = -px; py = -py; }
+  const bend = 6 + 6 * lift;
+  const elbow = [sx + ux * len * 0.5 + px * bend, sy + uy * len * 0.5 + py * bend];
+  return { foot, elbow };
 }
-requestAnimationFrame(drawDog);
-window.addEventListener('resize', render);
+const legShown = { FL:{swing:0,lift:0}, FR:{swing:0,lift:0}, BL:{swing:0,lift:0}, BR:{swing:0,lift:0} };
+function legColours() {
+  if (!colour) return { in: `rgb(${ARM_GREEN.join(',')})`, out: '#2f4a0e' };
+  return { in: rgbCss(colour), out: rgbCss(colour.map(v => Math.round(v * 0.32))) };
+}
+function drawFeet() {
+  const first = ROLES[SPLITS[round.split][0]], col = legColours();
+  for (const name in PLAY.feet) {
+    const leg = legs[name], shown = legShown[name];
+    shown.swing += (leg.swing - shown.swing) * 0.45;
+    shown.lift += (leg.lift - shown.lift) * 0.35;
+    const [sx, sy] = PLAY.shoulder[name], { foot:[fx, fy], elbow:[ex, ey] } = legPose(name, shown.swing, shown.lift);
+    const d = `M${sx} ${sy} Q ${ex.toFixed(1)} ${ey.toFixed(1)} ${fx.toFixed(1)} ${fy.toFixed(1)}`;
+    const g = $('arms').querySelector(`[data-leg="${name}"]`);
+    g.querySelectorAll('path').forEach(p => p.setAttribute('d', d));
+    g.querySelector('.in').setAttribute('stroke', col.in);
+    g.querySelector('.out').setAttribute('stroke', col.out);
+    // the shadow stays on the ground; a lifted foot rises above it
+    const sh = $('shadows').querySelector(`[data-leg="${name}"]`), up = shown.lift;
+    sh.setAttribute('cx', (fx + 2 + 4 * up).toFixed(1)); sh.setAttribute('cy', (fy + 4 + 6 * up).toFixed(1));
+    sh.setAttribute('rx', (14 - 3 * up).toFixed(1)); sh.setAttribute('ry', (9 - 2 * up).toFixed(1));
+    sh.setAttribute('opacity', (0.45 - 0.2 * up).toFixed(2));
+    // the foot: a ball from the design in the colour of the player who has that leg
+    const f = $('feet').querySelector(`[data-leg="${name}"]`);
+    const who = first && first.legs.includes(name) ? 1 : 2, r = 15 * (1 + up * 0.3);
+    f.setAttribute('href', `/img/ball${who}.png`);
+    f.setAttribute('x', (fx - r).toFixed(1)); f.setAttribute('y', (fy - r).toFixed(1));
+    f.setAttribute('width', (2 * r).toFixed(1)); f.setAttribute('height', (2 * r).toFixed(1));
+    f.classList.toggle('lifted', leg.lift > 0.3);
+  }
+}
+function drawPlayTongue(out) {
+  const g = $('tongue');
+  if (out <= 0) { g.setAttribute('visibility', 'hidden'); return; }
+  const [mx, my] = PLAY.mouth, y = my - 70 * out;
+  g.setAttribute('visibility', 'visible');
+  g.querySelector('.tl').setAttribute('y2', y.toFixed(1));
+  g.querySelector('.tt').setAttribute('cy', y.toFixed(1));
+}
+function frame() {
+  if (lastScreen === 'play' && role && ROLES[role]) {
+    drawFeet();
+    drawPlayTongue(drawTongue());
+    if (timerAt) {
+      const left = Math.max(0, timerAt.secs - (performance.now() - timerAt.t) / 1000);
+      const m = Math.floor(Math.ceil(left) / 60), s = Math.ceil(left) % 60;
+      $('timer').textContent = `${m}:${String(s).padStart(2, '0')}`;
+      $('timer').classList.toggle('low', left <= 30);
+    }
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------------------------------------------------------------- 4. end
+$('again').onclick = () => afterPress(() => { send({type:'again'}); role = null; });
+
+window.addEventListener('resize', renderPlay);
+render();
 </script>
 </body>
 </html>

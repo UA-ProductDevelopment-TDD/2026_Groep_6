@@ -2,7 +2,7 @@
 // The game needs the laptop anyway, so it always fetches fresh from the network.
 // Only when the laptop can't be reached does it show the last saved page,
 // which then keeps retrying the connection by itself.
-const CACHE = 'bittle-duo-v1';
+const CACHE = 'kameleon-go-v26';
 const SHELL = ['/horizontal', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', event => {

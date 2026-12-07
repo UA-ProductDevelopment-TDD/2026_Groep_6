@@ -58,17 +58,22 @@ A walking hint: Bittle walks by moving diagonal pairs of legs together. So the l
 
 The little dog at the top of the screen shows all four legs, including your partner's. **Reset legs** puts all four feet down in the middle.
 
-## Horizontal version: sliders and BITE (`/horizontal`)
+## Kameleon GO! (`/horizontal`)
 
-A landscape page for the front / back split, made by the UI pair. Open `http://<laptop IP>:8080/horizontal` (or tap the link under the role picker) and hold the phone sideways.
+The game page, designed by the UI pair (screens from their sketch). Open `http://<laptop IP>:8080/horizontal` (or tap the link under the role picker) and hold the phone sideways. The server keeps both phones on the same screen:
 
-- One player picks **FRONT LEGS**, the other **BACK LEGS**.
-- Each side of the screen is one leg (left side = the dog's left leg) with two sliders: **Swing** (outer edge) moves the leg forward/back and stays where you leave it, **Lift** (inner edge) raises the foot and drops back down when you let go (`LIFT_SPRINGS_BACK` in the page).
-- The middle shows a **live side view** of the chameleon Bittle. The server sends the joint angles it gives the robot (`angles` in the status), so the drawing follows `--legs` and needs no copy of the formula. Your legs are bright, your partner's faded.
-- **BITE** only works when the chameleon is **camouflaged** (see below; until then the button is grey and the drawing says *Show the camera a colour*), and when **both players press together** (within `BITE_WINDOW_S`, or while the other is still holding). Then the robot beeps and the head servo sweeps through its whole range: all the way to one side, all the way to the other, and back to the middle (about 3 s). In the drawing the chameleon's tongue shoots out of its mouth and back (`TONGUE` in the page), and a dial shows where the head points. It's a test of the servo before the head is rebuilt into the chameleon's tongue.
+1. **Start:** the chameleon sticks its tongue out now and then: the mouth opens a little at the front and the tongue slides out of it (`setStartTongue()`). Press **START**; the tongue sweeps to the next screen. The first phone becomes **speler 1** (dark blue), the second **speler 2** (light blue). A third phone is told that two players already play. Until the other player is there, you see *Wachten op de andere speler*.
+2. **Choose:** both phones show **FRONT / BACK**, **LEFT / RIGHT** and **DIAGONAL**, with the legs of each player coloured. Either player taps one and the round starts right away on both phones (the page sends `pick` and then `confirm`); there is no extra button or text under the board. The legend on top of the board shows only your own player (*speler 1* or *speler 2*): the page covers the legend in `choose.png` with wood from the same board and moves your half to the middle (`#legendMine`). Speler 1 gets the first half (front, left or diagonal 1), speler 2 the second (`SPLITS` in `server.py`).
+3. **Play:** one slider per leg on the outer edges, on a solid dark-blue rail (painted into `play-bg.png`). Like a real slider, tapping the rail moves the knob there, and grabbing the knob lets it follow your finger without jumping. **Drag up** to swing the leg forward; the foot lifts while it goes up. **Drag down** to swing it back with the foot on the floor, which pushes the chameleon forward. Let go and the foot goes down. In the middle a top view of the chameleon shows all four legs live (each foot in the colour of the player who has it), and takes the camera colour. Top right a **timer** counts down from 5:00 (`GAME_S`). Everything else sits inside the frame: under TONG two lamps (*jij* / *partner*, lit while that player holds TONG). There is no reset button on this page.
 
-A full 360° turn isn't possible: a normal servo can't spin round, and the firmware limits the Bittle's head to -120..+120° (`angleLimit` in `software/arduino/src/OpenCat.h`). In Bittle Studio the 3D head stops at ±90°, the limit of the 3D model.
-The head only joins the `i` command after the first BITE, so nothing changes for players on the portrait page.
+   **Walking guide (ghost knobs):** a see-through, breathing knob on a slider shows where to move it next. Per player: first leg up, second leg up, then both down (that pushes the chameleon forward). As soon as a slider reaches its ghost, the next step appears and the phone buzzes. Each player follows their own steps, so nobody waits for the partner. Speler 1 starts with their first leg, speler 2 with the leg diagonal to it (when they have it), and every other round the other leg goes first, so the chameleon walks straight. The guide is always on and has no texts; it is only on the phone (`GUIDE_FORWARD`, `GUIDE_BACK` and `guideSteps()` in `static/horizontal.html`). It is the idea of the ghost guide on `main`'s old horizontal page, made for one slider per leg. Nothing else: no texts on the play screen.
+4. **TONG** only works when the chameleon is **camouflaged** (tap the word *camouflage* on the chameleon, see below; until then the button is grey and shakes when pressed), and when **both players press together** (within `BITE_WINDOW_S`, or while the other is still holding). The drawn tongue shoots out of the snout and back (`TONGUE` in the page). On the robot the head servo sweeps through its whole range for now, as a test before the real tongue servo is connected.
+5. **Einde:** when the time is up all feet go down and both phones show **EINDE**. **Opnieuw →** goes back to the choose screen. When both players leave, the next ones start fresh.
+
+The look is the UI pair's design picture itself. Each screen is a piece cut from it (`static/img/`, served on `/img`): `start.png`, `choose.png`, `end.png` and `play-bg.png` (the play screen with the leg names, slider knobs and timer digits painted out). The buttons are painted out of those pictures and lie on top as real buttons, cut from the same picture: **START** (`start-btn.png`; the bottom of the tail curl, `tail-tip.png`, lies over it as in the design), the three cards (`card-1/2/3.png`), **TONG** (`coin.png`, grey while locked) and **opnieuw →** (`again.png`). Pressed, they sink in and their shadow gets small (the page sets the `.down` class itself, because `:active` does not work on every phone), let go they spring back, and Android phones give a short buzz. START, the cards and opnieuw wait 0.16 s before the screen changes, so you see the press. A locked TONG shakes "not yet". Everything else that moves is drawn on top too: the slider knobs (`knob.png`), the leg names (made from the words `w-left`, `w-right`, `w-front`, `w-back`), the timer, the tongue (on the start screen it shoots out of the front of the mouth with a sticky round tip) and the four legs. The chameleon's body (`cham.png`, the background, legs and feet made see-through) lies over legs the page draws itself, so they move with the sliders like the robot's legs: each foot moves straight up and down (`legPose()`, `LEG_STEP` picture pixels each way), slider up moves the foot forward towards the head, down backwards; the leg stretches from the shoulder to the foot. Front elbows point back and back knees forward. A lifted foot folds the leg a bit, gets bigger, glows and leaves its shadow on the ground. Right after you let go, the page ignores the server's older position for your own legs (`ownUntil`), so the foot really goes down. The feet are the balls of the design (`ball1.png` / `ball2.png`, the colours of speler 1 and 2). In the game the body and legs take the camera colour: the page recolours only the green skin pixel by pixel, so light and shadow stay (`tintChameleon()`). Positions are in picture pixels in `PLAY`, `CARDS` and `START_MOUTH` in the page. The app icon in `static/icons/` is the icon from the same design. If the design changes, cut the pieces again at the same sizes, or update those numbers.
+
+A full 360° head turn isn't possible: a normal servo can't spin round, and the firmware limits the Bittle's head to -120..+120° (`angleLimit` in `software/arduino/src/OpenCat.h`). In Bittle Studio the 3D head stops at ±90°, the limit of the 3D model.
+The head only joins the `i` command after the first bite, so nothing changes for players on the portrait page.
 
 ### Install it as an app on the phone
 
@@ -90,8 +95,8 @@ camera program ──POST /api/colour──> server.py ──"v r g b"──> Bi
 
 1. A camera program sends the colour it sees to the server, as often as it likes:
    `POST http://<laptop>:8080/api/colour` with JSON `{"rgb": [255, 0, 0]}`, or `{"rgb": null}` when it sees no colour.
-2. When the camera keeps seeing about the same colour for `CAMOUFLAGE_S` (1 second), the chameleon is **camouflaged**: the server sends `v r g b` to the Bittle, the chameleon on both phones takes the colour, and **BITE** unlocks. The horizontal page shows *Camouflaging…* while it counts down and *Camouflaged! BITE is ready* when done.
-3. When the camera sees another colour, BITE locks again and the count starts over. The LEDs keep the old colour until the new one has held for a second.
+2. The server only remembers that colour. A player **taps the word "camouflage"** on the chameleon's belly in the play screen (like RECOGNIZE on `main`; the page sends `recognize`). Then the chameleon is **camouflaged**: the server sends `v r g b` to the Bittle, the chameleon on both phones takes the colour, and **TONG** unlocks. Until then the word breathes a light ring; afterwards it keeps a calm ring in the new colour.
+3. Tapping again takes the newest camera colour. When the camera sent nothing in the last `CAMERA_TIMEOUT_S` (5 seconds), nothing changes: the server answers with a `toast` and the word shakes "not yet".
 
 The camera program runs separately and only talks to the server, never to the Bittle itself: the server already holds the connection to the robot, and the robot can only listen to one program at a time. Which camera is used doesn't matter to the server. For now the software pair tests with a laptop webcam (`webcam_to_leds.py` on their branch); the real camera is ordered. Sending a colour from Python, for example:
 
@@ -101,7 +106,7 @@ body = json.dumps({"rgb": [255, 0, 0]}).encode()
 urllib.request.urlopen(urllib.request.Request("http://localhost:8080/api/colour", body, {"Content-Type": "application/json"}))
 ```
 
-**Without a camera:** start the server with `--colour-buttons` (e.g. `python server.py --dry-run --colour-buttons`). Both pages then show a row of test colours (the rainbow circle for any colour, ✕ for none). Tapping one acts exactly as if the camera saw it, so you can test the whole flow. The list is `CHAMELEON_COLOURS` in `server.py`; both pages get it from there.
+**Without a camera:** start the server with `--colour-buttons` (e.g. `python server.py --dry-run --colour-buttons`). The portrait page (`/`) then shows a row of test colours (the rainbow circle for any colour, ✕ for none). Tapping one acts as if the camera saw it and camouflage was tapped at once (✕ makes the chameleon green again and locks TONG). The list is `CHAMELEON_COLOURS` in `server.py`. The game page (`/horizontal`) has no test colours, so its play screen stays like the design; to test it without a camera, send a colour from the laptop and then tap *camouflage* within 5 seconds, for example in PowerShell: `Invoke-RestMethod -Method Post -Uri http://localhost:8080/api/colour -ContentType application/json -Body '{"rgb":[255,0,0]}'`.
 
 The `v` command needs the chameleon LED firmware (`chameleonLed.h`, on the software pair's branch until it is merged); older firmware ignores it. Bittle Studio doesn't show the colour yet.
 
@@ -120,8 +125,9 @@ All the numbers are at the top of `server.py`:
 | `HEAD_JOINT`, `HEAD_SPIN` | Which servo BITE sweeps (0 = head; later the tongue servo) and the sweep as (angle, seconds) points. Use smaller angles to test carefully first |
 | `BITE_EXTRA_COMMANDS` | Sent when BITE starts (default a beep, `[]` for silence) |
 | `BITE_WINDOW_S`, `BITE_COOLDOWN_S` | How close together the two presses must be, and the rest time after a sweep |
-| `CAMOUFLAGE_S`, `SAME_COLOUR` | How long the camera must see the same colour, and how different two colours may be and still count as the same |
+| `CAMERA_TIMEOUT_S` | How long a camera colour stays usable for *camouflage* after the camera sent it |
 | `BITE_NEEDS_CAMOUFLAGE` | `False` lets BITE work without a camera colour, like before |
+| `GAME_S`, `SPLITS` | Length of a Kameleon GO! round in seconds, and which roles speler 1 and 2 get per choice |
 | `CHAMELEON_COLOURS` | The test colours shown with `--colour-buttons` |
 
 The defaults come from Bittle's own walking gait in the OpenCat firmware. They haven't been tested on a real robot yet. If a leg moves the wrong way or too far, change these numbers first. Start with small moves. If the robot falls over and tries to stand back up on its own, that's the firmware's fall recovery.
@@ -157,7 +163,7 @@ The `--studio` connection was tested against the Studio's physics simulation. An
 
 - `server.py`: the laptop server (web page, game logic, leg movement, robot connection)
 - `static/index.html`: the phone page
-- `static/horizontal.html`: the landscape page with sliders, live side view and BITE
+- `static/horizontal.html`: Kameleon GO!, the landscape game page (start, choose, play with sliders and TONG, end)
 - `static/manifest.webmanifest`, `static/sw.js`, `static/icons/`: make `/horizontal` installable as an app
 - `tests/test_server.py`: the automatic test
 - `requirements.txt`: Python packages

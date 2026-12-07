@@ -75,8 +75,12 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/horizontal")
         self.assertEqual(response.status, 200)
         page = await response.text()
-        self.assertIn("BITE", page)
+        self.assertIn("Kameleon GO!", page)
+        for screen in ('id="start"', 'id="choose"', 'id="play"', 'id="end"', ">TONG<", "START</button>", ">EINDE<"):
+            self.assertIn(screen, page)
         self.assertIn('rel="manifest"', page)
+        self.assertIn('class="ghost"', page)  # the walking guide: ghost knobs on the sliders
+        self.assertIn("function guideSteps", page)
         response = await self.client.get("/manifest.webmanifest")
         self.assertEqual(response.status, 200)
         manifest = json.loads(await response.text())
@@ -100,13 +104,19 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         await ws.close()
 
     async def latest_status(self, ws):
-        """The newest status, skipping older ones that other players' moves sent to this phone too."""
-        status = await self.receive_status(ws)
+        """The newest status, skipping older ones that other players' moves sent to this phone too
+        (and other messages, like a toast)."""
+        status = None
+        while status is None:
+            msg = await asyncio.wait_for(ws.receive_json(), timeout=2)
+            status = msg if msg["type"] == "status" else None
         while True:
             try:
-                status = await asyncio.wait_for(ws.receive_json(), timeout=0.1)
+                msg = await asyncio.wait_for(ws.receive_json(), timeout=0.1)
             except asyncio.TimeoutError:
                 return status
+            if msg["type"] == "status":
+                status = msg
 
     async def join(self, role):
         ws = await self.client.ws_connect("/ws")
@@ -164,49 +174,53 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         await self.bite(front)
         status = await self.bite(back)
         self.assertFalse(self.game.spinning)  # both pressed, but no colour from the camera yet
-        self.assertEqual(status["camouflage"], {"done": False, "busy": False, "needed": True})
+        self.assertEqual(status["camouflage"], {"done": False, "camera": False, "needed": True})
 
-    async def test_camera_colour_camouflages_after_holding_still(self):
-        with mock.patch.object(server, "CAMOUFLAGE_S", 0.2):
-            front = await self.join("front")
-            reply = await self.camera([255, 110.4, 300])
-            self.assertEqual(reply["seen"], [255, 110, 255])  # rounded and kept within 0-255
-            self.assertFalse(reply["camouflaged"])
-            self.assertIsNone(self.game.colour)                # not long enough yet: LEDs unchanged
-            self.assertEqual(self.game.pending, [])
-            await self.camera([250, 115, 250])                 # about the same colour: keeps counting
-            await asyncio.sleep(0.3)
-            self.assertTrue(self.game.camouflaged)
-            self.assertEqual(self.game.colour, [255, 110, 255])
-            self.assertEqual(self.game.pending, ["v 255 110 255"])
-            status = await self.latest_status(front)           # the timer told the phones by itself
-            self.assertEqual(status["colour"], [255, 110, 255])
-            self.assertTrue(status["camouflage"]["done"])
+    async def recognize(self, ws):
+        await ws.send_str(json.dumps({"type": "recognize"}))
+        return await self.latest_status(ws)
 
-    async def test_new_colour_starts_over(self):
-        with mock.patch.object(server, "CAMOUFLAGE_S", 0.2):
+    async def test_camera_colour_is_only_remembered_until_camouflage_is_tapped(self):
+        front = await self.join("front")
+        reply = await self.camera([255, 110.4, 300])
+        self.assertEqual(reply["seen"], [255, 110, 255])  # rounded and kept within 0-255
+        self.assertFalse(reply["camouflaged"])
+        self.assertIsNone(self.game.colour)                # nobody tapped camouflage: LEDs unchanged
+        self.assertEqual(self.game.pending, [])
+        status = await self.recognize(front)               # a player taps camouflage
+        self.assertTrue(self.game.camouflaged)
+        self.assertEqual(self.game.pending, ["v 255 110 255"])
+        self.assertEqual(status["colour"], [255, 110, 255])
+        self.assertTrue(status["camouflage"]["done"])
+        self.assertTrue(status["camouflage"]["camera"])
+
+    async def test_camouflage_takes_the_newest_colour(self):
+        front = await self.join("front")
+        await self.camera([255, 0, 0])
+        await self.recognize(front)
+        await self.camera([0, 0, 255])                     # the chameleon walked onto blue
+        self.assertTrue(self.game.camouflaged)             # stays camouflaged until tapped again
+        self.assertEqual(self.game.colour, [255, 0, 0])
+        await self.recognize(front)
+        self.assertEqual(self.game.colour, [0, 0, 255])
+        self.assertEqual(self.game.pending, ["v 0 0 255"])  # only the newest colour goes to the robot
+
+    async def test_camouflage_without_a_camera_colour(self):
+        front = await self.join("front")
+        await front.send_str(json.dumps({"type": "recognize"}))
+        reply = await asyncio.wait_for(front.receive_json(), timeout=2)
+        self.assertEqual(reply["type"], "toast")            # no camera yet: nothing happens, the phone is told
+        await self.latest_status(front)
+        self.assertFalse(self.game.camouflaged)
+        await self.camera(None)                            # the camera is on but sees no colour
+        await self.recognize(front)
+        self.assertFalse(self.game.camouflaged)
+        self.assertIsNone(self.game.colour)
+        with mock.patch.object(server, "CAMERA_TIMEOUT_S", 0.05):
             await self.camera([255, 0, 0])
-            await asyncio.sleep(0.3)
-            self.assertTrue(self.game.camouflaged)
-            await self.camera([0, 0, 255])                     # the chameleon walked onto blue
-            self.assertFalse(self.game.camouflaged)            # BITE locked again...
-            self.assertEqual(self.game.colour, [255, 0, 0])    # ...the LEDs stay red for now
-            await asyncio.sleep(0.1)
-            await self.camera([0, 255, 0])                     # changed again before the second was over
-            await asyncio.sleep(0.15)
+            await asyncio.sleep(0.1)                       # the camera stopped sending
+            await self.recognize(front)
             self.assertFalse(self.game.camouflaged)
-            await asyncio.sleep(0.15)
-            self.assertTrue(self.game.camouflaged)
-            self.assertEqual(self.game.pending, ["v 0 255 0"])  # only the newest colour goes to the robot
-
-    async def test_camera_sees_no_colour(self):
-        with mock.patch.object(server, "CAMOUFLAGE_S", 0.1):
-            await self.camera([255, 0, 0])
-            await asyncio.sleep(0.2)
-            reply = await self.camera(None)
-            self.assertFalse(reply["camouflaged"])
-            self.assertIsNone(self.game.colour)
-            self.assertEqual(self.game.pending, ["v off"])
 
     async def test_camera_rejects_wrong_input(self):
         for body in ({"rgb": [1, 2]}, {"rgb": "red"}, {"rgb": ["a", 0, 0]}, ["no", "dict"]):
@@ -226,15 +240,16 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_test_buttons_act_like_the_camera(self):
         self.game.colour_buttons = True
-        with mock.patch.object(server, "CAMOUFLAGE_S", 0.1):
-            diag1 = await self.join("diag1")
-            await diag1.send_str(json.dumps({"type": "colour", "rgb": [0, 0, 255]}))
-            status = await self.latest_status(diag1)
-            self.assertEqual(status["palette"], server.CHAMELEON_COLOURS)
-            self.assertTrue(status["camouflage"]["busy"])
-            await asyncio.sleep(0.2)
-            self.assertTrue(self.game.camouflaged)
-            self.assertEqual(self.game.colour, [0, 0, 255])
+        diag1 = await self.join("diag1")
+        await diag1.send_str(json.dumps({"type": "colour", "rgb": [0, 0, 255]}))
+        status = await self.latest_status(diag1)
+        self.assertEqual(status["palette"], server.CHAMELEON_COLOURS)
+        self.assertTrue(status["camouflage"]["done"])      # like the camera plus a tap on camouflage
+        self.assertEqual(self.game.colour, [0, 0, 255])
+        await diag1.send_str(json.dumps({"type": "colour", "rgb": None}))
+        await self.latest_status(diag1)
+        self.assertFalse(self.game.camouflaged)             # "off" turns the colour off again
+        self.assertEqual(self.game.pending, ["v off"])
 
     async def test_colour_buttons_need_a_role(self):
         self.game.colour_buttons = True
@@ -246,15 +261,83 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         await ws.close()
 
     async def test_both_pages_handle_the_colour(self):
-        for path in ("/", "/horizontal"):
-            with self.subTest(page=path):
-                page = await (await self.client.get(path)).text()
-                self.assertIn('id="colours"', page)
-                self.assertIn("type:'colour'", page)
-                self.assertIn("msg.palette", page)  # the test buttons come from the server, not a copy
+        page = await (await self.client.get("/")).text()
+        self.assertIn('id="colours"', page)
+        self.assertIn("type:'colour'", page)
+        self.assertIn("msg.palette", page)  # the test buttons come from the server, not a copy
         horizontal = await (await self.client.get("/horizontal")).text()
+        self.assertIn("msg.colour", horizontal)      # the game page has no test buttons, but shows the colour
+        self.assertNotIn('id="colours"', horizontal)
         self.assertIn("msg.camouflage", horizontal)  # BITE shows when it is locked
+        self.assertIn('id="camoBtn"', horizontal)    # and "camouflage" on the chameleon is a button
+        self.assertIn("type:'recognize'", horizontal)
         self.assertIn("drawTongue", horizontal)      # and the drawn tongue shoots out on a bite
+
+    # ---------------- Kameleon GO! rounds (horizontal page) ----------------
+    async def press_start(self, wish=None):
+        ws = await self.client.ws_connect("/ws")
+        await self.receive_status(ws)
+        await ws.send_str(json.dumps({"type": "ready", "player": wish}))
+        seat = await asyncio.wait_for(ws.receive_json(), timeout=2)
+        self.assertEqual(seat["type"], "seat")
+        await self.latest_status(ws)
+        return ws, seat["player"]
+
+    async def test_start_gives_seats_1_and_2_then_full(self):
+        (a, n1), (b, n2), (c, n3) = await self.press_start(), await self.press_start(), await self.press_start()
+        self.assertEqual((n1, n2, n3), (1, 2, None))
+        await a.send_str(json.dumps({"type": "pick", "split": "diagonal"}))
+        status = await self.latest_status(c)  # phones without a seat or role also get updates
+        self.assertEqual(status["round"]["seats"], [1, 2])
+        self.assertEqual(status["round"]["picked"], "diagonal")
+        await a.close()
+        await asyncio.sleep(0.1)
+        _, again = await self.press_start(wish=1)  # the seat is free again
+        self.assertEqual(again, 1)
+
+    async def test_pick_and_confirm_start_the_round(self):
+        (a, _), = [await self.press_start()]
+        await a.send_str(json.dumps({"type": "pick", "split": "diagonal"}))
+        await a.send_str(json.dumps({"type": "confirm"}))
+        status = await self.latest_status(a)
+        self.assertEqual(status["round"]["picked"], "diagonal")
+        self.assertIsNone(status["round"]["split"])  # one player alone can't start
+        b, _ = await self.press_start()
+        await b.send_str(json.dumps({"type": "confirm"}))  # either player may confirm
+        status = await self.latest_status(b)
+        self.assertEqual(status["round"]["split"], "diagonal")
+        self.assertAlmostEqual(status["round"]["remaining"], server.GAME_S, delta=1)
+        self.assertEqual(server.SPLITS["diagonal"], ["diag1", "diag2"])  # player 1 gets diag1, player 2 diag2
+
+    async def test_time_up_ends_the_round_and_again_goes_back_to_the_menu(self):
+        with mock.patch.object(server, "GAME_S", 0.2):
+            a, _ = await self.press_start()
+            b, _ = await self.press_start()
+            await a.send_str(json.dumps({"type": "pick", "split": "front_back"}))
+            await a.send_str(json.dumps({"type": "confirm"}))
+            await self.latest_status(a)
+            self.game.legs["FL"] = {"swing": 1.0, "lift": 1.0}
+            await asyncio.sleep(0.3)
+            status = await self.latest_status(b)  # the timer told the phones by itself
+            self.assertTrue(status["round"]["over"])
+            self.assertEqual(self.game.legs["FL"], {"swing": 0.0, "lift": 0.0})  # all feet down
+            await b.send_str(json.dumps({"type": "again"}))
+            status = await self.latest_status(a)
+            self.assertFalse(status["round"]["over"])
+            self.assertIsNone(status["round"]["split"])
+            self.assertIsNone(status["round"]["picked"])
+
+    async def test_everyone_leaving_resets_the_round(self):
+        a, _ = await self.press_start()
+        b, _ = await self.press_start()
+        await a.send_str(json.dumps({"type": "pick", "split": "left_right"}))
+        await a.send_str(json.dumps({"type": "confirm"}))
+        await self.latest_status(a)
+        await a.close()
+        await b.close()
+        await asyncio.sleep(0.1)
+        self.assertIsNone(self.game.split)
+        self.assertEqual(self.game.seats, {})
 
     def test_test_colours_are_valid(self):
         for c in server.CHAMELEON_COLOURS:

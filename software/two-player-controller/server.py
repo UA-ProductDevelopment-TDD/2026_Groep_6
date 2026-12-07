@@ -11,7 +11,7 @@ Run:  python server.py --serial COM5      (USB cable)
       python server.py --dry-run           (no robot, just prints the commands)
 Add --legs natural to try the natural leg movement (see README).
 
-The landscape page with sliders and the BITE button is at /horizontal.
+The landscape game Kameleon GO! (start, choose, 5-minute round, end) is at /horizontal.
 """
 
 import argparse
@@ -73,16 +73,17 @@ BITE_WINDOW_S = 0.5    # how close together the two presses must be
 BITE_COOLDOWN_S = 1.0  # rest time after the sweep before BITE works again
 
 # Chameleon colour. A camera program (for now the webcam script of the software pair) sends the colour
-# it sees to POST /api/colour. When the camera sees about the same colour for CAMOUFLAGE_S seconds, the
-# chameleon is camouflaged: the server sends "v r g b" to the Bittle (the chameleon LED command in the
+# it sees to POST /api/colour. The server only remembers it. When a player taps "camouflage" (the
+# chameleon's back on the horizontal page; RECOGNIZE on main's old page), the chameleon takes the colour
+# the camera sees right then: the server sends "v r g b" to the Bittle (the chameleon LED command in the
 # firmware, chameleonLed.h), the chameleon on the phones takes the colour, and BITE (the tongue) unlocks.
 # Firmware without the v command simply ignores the line.
 CHAMELEON_COMMAND = "v"
-CAMOUFLAGE_S = 1.0         # how long the camera must see the same colour
-SAME_COLOUR = 60           # colours closer than this (sum of the R, G and B differences) count as the same
+CAMERA_TIMEOUT_S = 5.0     # a camera colour older than this counts as "no camera"
 BITE_NEEDS_CAMOUFLAGE = True  # False: BITE works without a colour, like before
 # Test buttons (start the server with --colour-buttons): the phones show these colours, and tapping one
-# acts as if the camera saw it. Handy while there is no camera. Both pages get this list from the server.
+# acts as if the camera saw it and a player tapped camouflage. Handy while there is no camera.
+# Both pages get this list from the server.
 CHAMELEON_COLOURS = [
     {"name": "red", "rgb": [255, 0, 0]}, {"name": "orange", "rgb": [255, 110, 0]},
     {"name": "yellow", "rgb": [255, 210, 0]}, {"name": "green", "rgb": [0, 220, 0]},
@@ -90,6 +91,12 @@ CHAMELEON_COLOURS = [
     {"name": "purple", "rgb": [150, 0, 255]}, {"name": "pink", "rgb": [255, 60, 150]},
     {"name": "white", "rgb": [255, 255, 255]},
 ]
+
+# Kameleon GO! rounds (the horizontal page). Each phone presses START and gets a seat: player 1 or 2.
+# With both seated, one of them picks a split and confirms; player 1 gets the first role of that split,
+# player 2 the second. A round lasts GAME_S seconds, then both phones show the end screen.
+SPLITS = {"front_back": ["front", "back"], "left_right": ["left", "right"], "diagonal": ["diag1", "diag2"]}
+GAME_S = 5 * 60
 
 ble_service = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"  # Petoi BLE UART
 ble_rx_char = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  # we write commands here
@@ -181,11 +188,6 @@ def clean_rgb(rgb):
     return None if rgb is None else [int(clamp(round(float(c)), 0, 255)) for c in rgb]
 
 
-def same_colour(a, b):
-    if a is None or b is None:
-        return a is b
-    return sum(abs(x - y) for x, y in zip(a, b)) <= SAME_COLOUR
-
 
 class Game:
     def __init__(self, legs="simple", colour_buttons=False):
@@ -201,34 +203,85 @@ class Game:
         self.spinning = False
         self.bite_ready_at = 0.0
         self.colour = None      # chameleon LED colour as [r, g, b] (0-255), None = off
-        self.seen = None        # the colour the camera sees right now, maybe not long enough yet
-        self.camouflaged = False  # the camera saw self.colour for CAMOUFLAGE_S: BITE is unlocked
+        self.seen = None        # the colour the camera sees right now
+        self.seen_at = -99.0    # when the camera last sent it
+        self.camouflaged = False  # a player tapped camouflage and took a camera colour: BITE is unlocked
         self.colour_buttons = colour_buttons  # phones may set the colour with test buttons
         self.on_change = None   # async function that tells the phones (set by make_app)
-        self._camouflage_timer = None
+        self.sockets = set()    # every connected phone, with or without a role
+        # Kameleon GO! round
+        self.seats = {}         # websocket -> player number (1 or 2)
+        self.picked = None      # split someone tapped in the menu, not confirmed yet
+        self.split = None       # split of the running round (a key of SPLITS), None = in the menu
+        self.round_end = None   # loop time when the round ends
+        self.over = False       # the time is up: end screen
+        self._round_timer = None
 
-    def camera_colour(self, rgb):
-        """The camera (or a test button) sees rgb ([r, g, b] 0-255, or None for no colour)."""
-        rgb = clean_rgb(rgb)
-        if same_colour(rgb, self.seen) and (self.camouflaged or self._camouflage_timer or rgb is None):
-            return  # nothing new: the same colour is already counting down, or already done
-        self.seen = rgb
-        self.camouflaged = False
-        if self._camouflage_timer:
-            self._camouflage_timer.cancel()
-            self._camouflage_timer = None
-        if rgb is None:
-            self.set_colour(None)
-        else:  # the camera may send a colour only once, so a timer finishes the second
-            self._camouflage_timer = asyncio.get_running_loop().call_later(CAMOUFLAGE_S, self._camouflage_done)
+    # ---------------- Kameleon GO! round ----------------
+    def take_seat(self, ws, wish=None):
+        """A phone pressed START. Returns its player number, or None when two players already play."""
+        if ws in self.seats:
+            return self.seats[ws]
+        free = [n for n in (1, 2) if n not in self.seats.values()]
+        if not free:
+            return None
+        self.seats[ws] = wish if wish in free else free[0]  # a phone that reconnects gets its number back
+        return self.seats[ws]
 
-    def _camouflage_done(self):
-        self._camouflage_timer = None
-        self.camouflaged = True
-        self.set_colour(self.seen)
-        print(f"Camouflaged: {self.colour}, BITE is unlocked")
+    def leave_seat(self, ws):
+        if self.seats.pop(ws, None) and not self.seats:
+            self.new_round()  # nobody left: the next players start from the menu
+
+    def pick(self, split):
+        if split in SPLITS and self.split is None:
+            self.picked = split
+
+    def confirm(self):
+        """Start the round with the picked split. Needs both players."""
+        if self.picked is None or self.split is not None or len(self.seats) < 2:
+            return False
+        self.split, self.over = self.picked, False
+        self.reset()
+        loop = asyncio.get_running_loop()
+        self.round_end = loop.time() + GAME_S
+        self._round_timer = loop.call_later(GAME_S, self._time_up)
+        print(f"Round started: {self.split}")
+        return True
+
+    def _time_up(self):
+        self._round_timer = None
+        self.over = True
+        self.reset()  # all feet down
+        print("Time is up!")
         if self.on_change:
             asyncio.get_running_loop().create_task(self.on_change())
+
+    def new_round(self):
+        """Back to the menu ("Opnieuw")."""
+        if self._round_timer:
+            self._round_timer.cancel()
+            self._round_timer = None
+        self.split = self.picked = self.round_end = None
+        self.over = False
+
+    def camera_colour(self, rgb):
+        """The camera sees rgb ([r, g, b] 0-255, or None for no colour). Only remembered: camouflage uses it."""
+        self.seen = clean_rgb(rgb)
+        self.seen_at = asyncio.get_running_loop().time()
+
+    def camera_on(self):
+        """True while a camera program keeps sending colours."""
+        return asyncio.get_running_loop().time() - self.seen_at <= CAMERA_TIMEOUT_S
+
+    def recognize(self):
+        """A player tapped camouflage: the chameleon takes the colour the camera sees now (the same as
+        RECOGNIZE on main). Returns the new colour, or None when the camera sends nothing (or sees no colour)."""
+        if not self.camera_on() or self.seen is None:
+            return None
+        self.set_colour(self.seen)
+        self.camouflaged = True
+        print(f"Camouflaged: {self.colour}, BITE is unlocked")
+        return self.colour
 
     def set_colour(self, rgb):
         """Set the chameleon LEDs to rgb ([r, g, b], 0-255), or turn them off with None."""
@@ -303,12 +356,22 @@ class Game:
             "head": round(self.head),
             "colour": self.colour,  # chameleon LED colour [r, g, b], or None when off
             "camouflage": {
-                "done": self.camouflaged,                          # BITE is unlocked
-                "busy": self._camouflage_timer is not None,         # camera sees a colour, counting down
+                "done": self.camouflaged,       # a player took a camera colour: BITE is unlocked
+                "camera": self.camera_on(),     # a camera program is sending colours
                 "needed": BITE_NEEDS_CAMOUFLAGE,
             },
             # test colour buttons; an empty list hides them on the phones
             "palette": CHAMELEON_COLOURS if self.colour_buttons else [],
+            "round": {  # Kameleon GO! (horizontal page)
+                "seats": sorted(self.seats.values()),  # player numbers that pressed START
+                "splits": SPLITS,
+                "picked": self.picked,
+                "split": self.split,
+                "over": self.over,
+                "remaining": None if self.round_end is None or self.over
+                else max(0.0, round(self.round_end - asyncio.get_running_loop().time(), 1)),
+                "length": GAME_S,
+            },
             "bite": {
                 "pressed": sorted(set(self.bite_held.values())),  # roles holding BITE right now
                 "active": self.spinning,                          # the head sweep is running
@@ -445,12 +508,11 @@ async def robot_loop(game, robot):
 # ------------------------------- web server --------------------------------
 async def broadcast(game):
     message = json.dumps(game.status())
-    for sockets in game.players.values():
-        for ws in list(sockets):
-            try:
-                await ws.send_str(message)
-            except ConnectionError:
-                pass
+    for ws in list(game.sockets):  # also phones still on a start or menu screen
+        try:
+            await ws.send_str(message)
+        except ConnectionError:
+            pass
 
 
 async def websocket(request):
@@ -458,6 +520,7 @@ async def websocket(request):
     ws = web.WebSocketResponse(heartbeat=10)
     await ws.prepare(request)
     await ws.send_str(json.dumps(game.status()))  # the page needs the roles before a player picks one
+    game.sockets.add(ws)
     role = None
     try:
         async for msg in ws:
@@ -482,12 +545,33 @@ async def websocket(request):
             elif data.get("type") == "colour" and role and game.colour_buttons:
                 rgb = data.get("rgb")
                 if rgb is None or (isinstance(rgb, list) and len(rgb) == 3):
-                    game.camera_colour(rgb)  # a test button acts like the camera
+                    game.camera_colour(rgb)  # a test button acts like the camera...
+                    if rgb is None:          # ...and "off" turns the chameleon colour off
+                        game.camouflaged = False
+                        game.set_colour(None)
+                    else:                    # ...plus a player tapping camouflage right away
+                        game.recognize()
                     print(f"Test button colour: {rgb or 'off'}")
+            elif data.get("type") == "recognize" and role:
+                if game.recognize() is None:
+                    print("Camouflage: no colour from the camera (is the ESP32 camera on, on the same hotspot?)")
+                    await ws.send_str(json.dumps({"type": "toast", "text": "Nog geen kleur van de camera"}))
             elif data.get("type") == "reset":
                 game.reset()
+            # Kameleon GO! round (horizontal page)
+            elif data.get("type") == "ready":
+                player = game.take_seat(ws, data.get("player"))
+                await ws.send_str(json.dumps({"type": "seat", "player": player}))  # None: two already play
+            elif data.get("type") == "pick" and ws in game.seats:
+                game.pick(data.get("split"))
+            elif data.get("type") == "confirm" and ws in game.seats:
+                game.confirm()
+            elif data.get("type") == "again" and ws in game.seats:
+                game.new_round()
             await broadcast(game)
     finally:
+        game.sockets.discard(ws)
+        game.leave_seat(ws)
         game.bite_held.pop(ws, None)
         if role:
             game.players[role].discard(ws)
@@ -501,8 +585,8 @@ async def websocket(request):
 
 async def api_colour(request):
     """The camera program sends the colour it sees here, as JSON: {"rgb": [r, g, b]} (0-255),
-    or {"rgb": null} when it sees no colour. Send it as often as you like: the server itself
-    waits until the colour has stayed the same for CAMOUFLAGE_S seconds."""
+    or {"rgb": null} when it sees no colour. Send it as often as you like: the server only
+    remembers it. The chameleon takes it when a player taps camouflage."""
     game = request.app["game"]
     try:
         rgb = (await request.json()).get("rgb")
@@ -538,7 +622,7 @@ def make_app(game):
     """The web app: the phone pages on / and /horizontal, the game on /ws. Used by main() and the tests."""
     app = web.Application()
     app["game"] = game
-    game.on_change = lambda: broadcast(game)  # so the camouflage timer can tell the phones
+    game.on_change = lambda: broadcast(game)  # so the round timer can tell the phones
     app.router.add_get("/", index)
     app.router.add_post("/api/colour", api_colour)
     app.router.add_get("/horizontal", horizontal)
@@ -546,6 +630,7 @@ def make_app(game):
     app.router.add_get("/manifest.webmanifest", manifest)
     app.router.add_get("/sw.js", service_worker)
     app.router.add_static("/icons", STATIC / "icons")
+    app.router.add_static("/img", STATIC / "img")  # the pictures of Kameleon GO!, cut from the UI pair's design
     return app
 
 
@@ -604,7 +689,7 @@ async def main():
     for ip in local_ips():
         print(f"    http://{ip}:{args.port}")
     print("If the first one shows something else, try the next. Use the one that says 'Bittle Duo'.")
-    print("Landscape version with sliders and BITE: add /horizontal to the address.\n")
+    print("The game Kameleon GO! (landscape): add /horizontal to the address.\n")
 
     await robot_loop(game, robot)
 

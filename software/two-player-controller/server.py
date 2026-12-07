@@ -9,7 +9,8 @@ Run:  python server.py --serial COM5      (USB cable)
       python server.py --ble               (Bluetooth, finds the Bittle itself)
       python server.py --studio            (the simulated Bittle in Bittle Studio)
       python server.py --dry-run           (no robot, just prints the commands)
-The ESP32 camera (chameleon colour) is built in: the server finds it by itself at <hotspot>.211.
+The ESP32 camera (chameleon colour) is built in: the server finds it by itself at <hotspot>.211, and
+takes one photo only when both players press RECOGNIZE.
 Use --camera URL for another address, or --no-camera to switch it off.
 Add --legs natural to try the natural leg movement (see README).
 
@@ -27,7 +28,7 @@ from pathlib import Path
 
 from aiohttp import web, WSMsgType
 
-from esp32_camera import camera_loop, default_urls
+from esp32_camera import StillCamera, default_urls
 
 # --------------------------------------------------------------------------
 # Tuning. Angles are in degrees, as the OpenCat firmware uses them.
@@ -67,13 +68,16 @@ BITE_EXTRA_COMMANDS = []  # extra commands sent when the bite starts, e.g. ["b 2
 BITE_WINDOW_S = 0.5    # how close together the two presses must be
 BITE_COOLDOWN_S = 1.0  # rest time after the tongue before BITE works again
 
-# Chameleon colour. The ESP32 camera (esp32_camera.py, built in) or a camera program
-# (webcam_to_leds.py --server, via POST /api/colour) keeps giving the colour it sees. Nothing happens with it until a player presses RECOGNIZE: then the
-# chameleon takes the colour the camera sees at that moment. The server sends "v r g b" to the
+# Chameleon colour. RECOGNIZE only works when BOTH players of a pair press it (each on their own
+# phone, within RECOGNIZE_WINDOW_S of each other). Then the ESP32 camera (esp32_camera.py, built in) takes ONE
+# photo and the chameleon takes the colour in the middle of it. The camera takes no photos in between, so it
+# stays cool. Without the ESP32 camera (--no-camera), a camera program (webcam_to_leds.py --server, via
+# POST /api/colour) keeps sending the colour it sees, and RECOGNIZE takes the newest one. The server sends "v r g b" to the
 # Bittle (the chameleon LED command in the firmware, src/chameleonLed.h), the chameleon on the
 # phones takes the colour, and BITE (the tongue) unlocks.
 CHAMELEON_COMMAND = "v"
-CAMERA_TIMEOUT_S = 5.0        # a camera colour older than this counts as "no camera"
+CAMERA_TIMEOUT_S = 5.0        # a colour from a camera program older than this counts as "no camera"
+RECOGNIZE_WINDOW_S = 5.0      # how close together the two RECOGNIZE presses must be
 BITE_NEEDS_CAMOUFLAGE = True  # False: BITE works without RECOGNIZE first
 
 ble_service = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"  # Petoi BLE UART
@@ -175,6 +179,9 @@ class Game:
         self.seen = None        # the colour the camera sees right now
         self.seen_at = -99.0    # when the camera last sent it
         self.camouflaged = False  # RECOGNIZE took a camera colour: BITE is unlocked
+        self.still_camera = None  # esp32_camera.StillCamera: one photo per RECOGNIZE (None = camera program)
+        self.recognize_time = {}  # role -> time of its last RECOGNIZE press
+        self.taking_photo = False
 
     def camera_colour(self, rgb):
         """The camera sees rgb ([r, g, b] 0-255, or None for no colour). Only remembered: RECOGNIZE uses it."""
@@ -182,15 +189,45 @@ class Game:
         self.seen_at = asyncio.get_running_loop().time()
 
     def camera_on(self):
-        """True while a camera program keeps sending colours."""
+        """True when RECOGNIZE can get a colour: the ESP32 camera is set up, or a camera program keeps sending."""
+        if self.still_camera is not None:
+            return self.still_camera.ready()
         return asyncio.get_running_loop().time() - self.seen_at <= CAMERA_TIMEOUT_S
 
-    def recognize(self):
-        """A player pressed RECOGNIZE: the chameleon takes the colour the camera sees now.
-        Returns the new colour, or None when the camera sends nothing (or sees no colour)."""
-        if not self.camera_on() or self.seen is None:
+    def press_recognize(self, role):
+        """A player pressed RECOGNIZE. True when the partner pressed it too (within RECOGNIZE_WINDOW_S):
+        then it's time to take the colour. Otherwise this press waits for the partner."""
+        now = asyncio.get_running_loop().time()
+        self.recognize_time[role] = now
+        if now - self.recognize_time.get(PARTNER[role], -99) > RECOGNIZE_WINDOW_S or self.taking_photo:
+            return False
+        self.recognize_time.clear()
+        return True
+
+    def recognize_waiting(self):
+        """Roles that pressed RECOGNIZE and wait for their partner."""
+        now = asyncio.get_running_loop().time()
+        return sorted(r for r, t in self.recognize_time.items() if now - t <= RECOGNIZE_WINDOW_S)
+
+    async def recognize(self):
+        """Both players pressed RECOGNIZE: the chameleon takes the colour the camera sees now.
+        With the ESP32 camera that is one fresh photo. Returns the new colour, or None when there is none."""
+        if self.still_camera is not None:
+            self.taking_photo = True
+            try:
+                rgb = await self.still_camera.still()
+            except OSError as error:
+                print(f"RECOGNIZE: no photo from the camera ({error})")
+                return None
+            finally:
+                self.taking_photo = False
+        elif self.camera_on():
+            rgb = self.seen
+        else:
             return None
-        self.set_colour(self.seen)
+        if rgb is None:
+            return None
+        self.set_colour(rgb)
         self.camouflaged = True
         return self.colour
 
@@ -257,6 +294,8 @@ class Game:
                 "done": self.camouflaged,       # RECOGNIZE took a colour: BITE is unlocked
                 "camera": self.camera_on(),     # a camera program is sending colours
                 "needed": BITE_NEEDS_CAMOUFLAGE,
+                "waiting": self.recognize_waiting(),  # roles that pressed RECOGNIZE, waiting for their partner
+                "photo": self.taking_photo,           # the camera is taking the photo right now
             },
             "bite": {
                 "pressed": sorted(set(self.bite_held.values())),  # roles holding BITE right now
@@ -463,6 +502,15 @@ async def broadcast(game):
                 pass
 
 
+async def toast(game, sockets, text):
+    """A short message on these phones."""
+    for ws in list(sockets):
+        try:
+            await ws.send_str(json.dumps({"type": "toast", "text": text}))
+        except ConnectionError:
+            pass
+
+
 async def websocket(request):
     game = request.app["game"]
     ws = web.WebSocketResponse(heartbeat=10)
@@ -490,11 +538,18 @@ async def websocket(request):
                 if game.press_bite(ws, role, bool(data.get("pressed")), lambda: broadcast(game)):
                     print("Both players hit BITE: tongue out!")
             elif data.get("type") == "recognize" and role:
-                rgb = game.recognize()
-                print(f"RECOGNIZE: chameleon takes the camera colour {rgb}" if rgb else
-                      "RECOGNIZE: no colour from the camera (is the ESP32 camera on, on the same hotspot?)")
-                if rgb is None:
-                    await ws.send_str(json.dumps({"type": "toast", "text": "No colour from the camera yet"}))
+                if not game.press_recognize(role):
+                    await toast(game, [ws], "Waiting for your partner to press RECOGNIZE")
+                    await toast(game, game.players[PARTNER[role]], "Your partner pressed RECOGNIZE: press it too!")
+                else:
+                    both = game.players[role] | game.players[PARTNER[role]]
+                    await toast(game, both, "Both pressed RECOGNIZE: taking a photo...")
+                    await broadcast(game)
+                    rgb = await game.recognize()
+                    print(f"RECOGNIZE: chameleon takes the camera colour {rgb}" if rgb else
+                          "RECOGNIZE: no colour from the camera (is the ESP32 camera on, on the same hotspot?)")
+                    if rgb is None:
+                        await toast(game, both, "No colour from the camera")
             elif data.get("type") == "reset":
                 game.reset()
             await broadcast(game)
@@ -612,8 +667,10 @@ async def main():
     game = Game(legs=args.legs)
     print(f"Leg movement: {args.legs}")
     if not args.no_camera:
-        # keep a reference to the task, so it keeps running next to the robot loop
-        game.camera_task = asyncio.create_task(camera_loop(game, args.camera or default_urls(local_ips())))
+        # one photo per RECOGNIZE (both players); one test photo now, so you see whether it's found.
+        # Keep a reference to the task, so it isn't cleaned up before it's done.
+        game.still_camera = StillCamera(args.camera or default_urls(local_ips()))
+        game.camera_task = asyncio.create_task(game.still_camera.check())
     runner = web.AppRunner(make_app(game))
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", args.port).start()

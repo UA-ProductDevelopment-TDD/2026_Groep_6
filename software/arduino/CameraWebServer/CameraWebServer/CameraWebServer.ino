@@ -61,11 +61,12 @@ volatile unsigned long cameraLastUse = 0;
 
 void applySensorSettings() {
   sensor_t * s = esp_camera_sensor_get();
-  // initial sensors are flipped vertically and colors are a bit saturated
+  // initial sensors are flipped vertically
   if (s->id.PID == OV3660_PID) {
     s->set_vflip(s, 1); // flip it back
-    s->set_brightness(s, 1); // up the brightness just a bit
-    s->set_saturation(s, -2); // lower the saturation
+    // Groep 6: strong colours, because the LEDs copy them (the example had brightness 1, saturation -2: too white)
+    s->set_brightness(s, 0);
+    s->set_saturation(s, 2);
   }
   // drop down frame size for higher initial frame rate (also enough to measure a colour)
   if(config.pixel_format == PIXFORMAT_JPEG){

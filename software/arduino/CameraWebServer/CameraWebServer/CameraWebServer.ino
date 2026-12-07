@@ -1,5 +1,4 @@
 #include "esp_camera.h"
-#include "wifi_secrets.h"  // your WiFi name and password: copy wifi_secrets.example.h to wifi_secrets.h (not in git)
 #include <WiFi.h>
 
 //
@@ -36,8 +35,8 @@
 // ===========================
 // Enter your WiFi credentials
 // ===========================
-const char* ssid = WIFI_SSID;
-const char* password = WIFI_PASSWORD;
+const char* ssid = "KNOERD 7079";
+const char* password = "aaaaaaaa";
 
 void startCameraServer();
 void setupLedFlash(int pin);

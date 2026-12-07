@@ -20,6 +20,10 @@
 #include "sdkconfig.h"
 #include "camera_index.h"
 
+// Groep 6: the camera sleeps when nobody uses it (see CameraWebServer.ino)
+bool cameraWake();
+void cameraFreshFrame();
+
 #if defined(ARDUINO_ARCH_ESP32) && defined(CONFIG_ARDUHAL_ESP_LOG)
 #include "esp32-hal-log.h"
 #endif
@@ -295,6 +299,7 @@ void enable_led(bool en)
 
 static esp_err_t bmp_handler(httpd_req_t *req)
 {
+    cameraFreshFrame();  // one fresh photo (wakes the camera if it sleeps)
     camera_fb_t *fb = NULL;
     esp_err_t res = ESP_OK;
 #if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_INFO
@@ -352,6 +357,7 @@ static size_t jpg_encode_stream(void *arg, size_t index, const void *data, size_
 
 static esp_err_t capture_handler(httpd_req_t *req)
 {
+    cameraFreshFrame();  // one fresh photo (wakes the camera if it sleeps)
     camera_fb_t *fb = NULL;
     esp_err_t res = ESP_OK;
 #if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_INFO
@@ -519,6 +525,7 @@ static esp_err_t capture_handler(httpd_req_t *req)
 
 static esp_err_t stream_handler(httpd_req_t *req)
 {
+    cameraWake();
     camera_fb_t *fb = NULL;
     struct timeval _timestamp;
     esp_err_t res = ESP_OK;
@@ -575,6 +582,7 @@ static esp_err_t stream_handler(httpd_req_t *req)
         face_id = 0;
 #endif
 
+        cameraWake();  // keeps the camera on while the stream runs
         fb = esp_camera_fb_get();
         if (!fb)
         {
@@ -818,6 +826,7 @@ static esp_err_t parse_get(httpd_req_t *req, char **obuf)
 
 static esp_err_t cmd_handler(httpd_req_t *req)
 {
+    cameraWake();
     char *buf = NULL;
     char variable[32];
     char value[32];
@@ -938,6 +947,7 @@ static int print_reg(char * p, sensor_t * s, uint16_t reg, uint32_t mask){
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
+    cameraWake();
     static char json_response[1024];
 
     sensor_t *s = esp_camera_sensor_get();
@@ -1020,6 +1030,7 @@ static esp_err_t status_handler(httpd_req_t *req)
 
 static esp_err_t xclk_handler(httpd_req_t *req)
 {
+    cameraWake();
     char *buf = NULL;
     char _xclk[32];
 
@@ -1048,6 +1059,7 @@ static esp_err_t xclk_handler(httpd_req_t *req)
 
 static esp_err_t reg_handler(httpd_req_t *req)
 {
+    cameraWake();
     char *buf = NULL;
     char _reg[32];
     char _mask[32];
@@ -1082,6 +1094,7 @@ static esp_err_t reg_handler(httpd_req_t *req)
 
 static esp_err_t greg_handler(httpd_req_t *req)
 {
+    cameraWake();
     char *buf = NULL;
     char _reg[32];
     char _mask[32];
@@ -1123,6 +1136,7 @@ static int parse_get_var(char *buf, const char * key, int def)
 
 static esp_err_t pll_handler(httpd_req_t *req)
 {
+    cameraWake();
     char *buf = NULL;
 
     if (parse_get(req, &buf) != ESP_OK) {
@@ -1152,6 +1166,7 @@ static esp_err_t pll_handler(httpd_req_t *req)
 
 static esp_err_t win_handler(httpd_req_t *req)
 {
+    cameraWake();
     char *buf = NULL;
 
     if (parse_get(req, &buf) != ESP_OK) {
@@ -1185,6 +1200,7 @@ static esp_err_t win_handler(httpd_req_t *req)
 
 static esp_err_t index_handler(httpd_req_t *req)
 {
+    cameraWake();
     httpd_resp_set_type(req, "text/html");
     httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
     sensor_t *s = esp_camera_sensor_get();

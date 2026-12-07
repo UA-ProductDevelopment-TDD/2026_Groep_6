@@ -45,7 +45,7 @@ The page is `static/index.html`. The UI pair designs it there. It has:
 - **Vibration** when the foot lifts or touches down (Android; iPhones don't allow it).
 - **Screen stays on** while you play, but only on `https://` or `localhost`. The phones open `http://<laptop IP>`, where browsers don't allow it, so the page shows a tip to set the screen timeout longer instead.
 - **Landscape:** turn the phone sideways to get one pad per thumb with the dog in the middle.
-- **RECOGNIZE:** the chameleon takes the colour the camera sees right now; the button and the back of the little dog show it (see [Camera colour and camouflage](#camera-colour-and-camouflage)).
+- **RECOGNIZE:** when both players press it, the camera takes one photo and the chameleon takes its colour; the button and the back of the little dog show it (see [Camera colour and camouflage](#camera-colour-and-camouflage)).
 
 ## How to play
 
@@ -67,7 +67,7 @@ A landscape page for the front / back split, made by the UI pair. Open `http://<
 - One player picks **FRONT LEGS**, the other **BACK LEGS**.
 - Each side of the screen is one leg (left side = the dog's left leg) with two sliders: **Swing** (outer edge) moves the leg forward/back and stays where you leave it, **Lift** (inner edge) raises the foot and drops back down when you let go (`LIFT_SPRINGS_BACK` in the page).
 - The middle shows a **live side view** of the chameleon Bittle. The server sends the joint angles it gives the robot (`angles` in the status), so the drawing follows `--legs` and needs no copy of the formula. Your legs are bright, your partner's faded.
-- **RECOGNIZE** (under the chameleon) makes the chameleon take the colour the camera sees right now (see below).
+- **RECOGNIZE** (under the chameleon): when both players press it, the camera takes one photo and the chameleon takes its colour (see below).
 - **BITE** only works after **RECOGNIZE** (until then the button is grey), and when **both players press together** (within `BITE_WINDOW_S`, or while the other is still holding). Then the robot beeps and the **tongue servo** shoots the tongue out and back: the server sends `y flick`, the tongue command of the firmware (`src/chameleonTongue.h`, servo on socket 14 = `TONGUE_JOINT` in `OpenCatEsp32.ino`). In the drawing the chameleon's tongue shoots out of its mouth and back (`TONGUE` in the page). BITE never moves the head (joint 0).
 
 ### Walking guide (ghost thumbs)
@@ -102,11 +102,11 @@ phone: RECOGNIZE ─────────────────────
 phone: BITE (both players) ────────────────────> server.py ──"y flick"──> Bittle tongue servo
 ```
 
-1. Switch on the XIAO ESP32-S3 camera (CameraWebServer with a fixed IP, see `hardware/xiao-camera-webserver`). The server has the camera built in: it fetches a photo from `http://<hotspot network>.211/capture` a few times per second (e.g. `192.168.236.211`) and measures the colour in the middle, the same way as `webcam_to_leds.py` (code in `esp32_camera.py`). It prints `Camera connected` when it finds the camera. Nothing happens with the colour yet; the RECOGNIZE button just stops being grey.
+1. Switch on the XIAO ESP32-S3 camera (CameraWebServer with a fixed IP, see `hardware/xiao-camera-webserver`). The server has the camera built in, but only uses it when both players press RECOGNIZE: then it fetches ONE photo from `http://<hotspot network>.211/capture` (e.g. `192.168.236.211`) and measures the colour in the middle, the same way as `webcam_to_leds.py` (code in `esp32_camera.py`). In between, it takes no photos, so the camera stays cool. At start-up it takes one test photo and prints `Camera connected` when it finds the camera.
    - Camera at another address: `python server.py --ble --camera http://192.168.236.150`
    - The laptop webcam instead: `python server.py --ble --no-camera`, and next to it `python software/chameleon-photo/webcam_to_leds.py --server` (it sends the colour to `POST /api/colour`).
-2. Point the camera at a colour, and press **RECOGNIZE** on a phone. The server sends `v r g b` to the Bittle, the chameleon on both phones takes the colour, and **BITE** unlocks.
-3. Press RECOGNIZE again to take a new colour. Without a camera (or when it stopped sending for `CAMERA_TIMEOUT_S`), RECOGNIZE says *No colour from the camera yet*.
+2. Point the camera at a colour, and **both players press RECOGNIZE** on their own phone, within `RECOGNIZE_WINDOW_S` (5 s) of each other. The first one sees *Waiting for your partner*, the partner sees *press it too*. Then the camera takes the photo. The server sends `v r g b` to the Bittle, the chameleon on both phones takes the colour, and **BITE** unlocks.
+3. Both press RECOGNIZE again to take a new colour. When the camera doesn't answer, the phones say *No colour from the camera*. With `--no-camera` and a camera program instead, RECOGNIZE takes the newest colour that program sent (and says *No colour* when it stopped sending for `CAMERA_TIMEOUT_S`).
 
 A separate camera program only talks to the server, never to the Bittle itself: the server already holds the connection to the robot, and the robot can only listen to one program at a time. So don't give `webcam_to_leds.py` a `--port` too. Any other camera program works the same way, for example:
 
@@ -134,6 +134,7 @@ All the numbers are at the top of `server.py`:
 | `BITE_EXTRA_COMMANDS` | Sent when BITE starts (default a beep, `[]` for silence) |
 | `BITE_WINDOW_S`, `BITE_COOLDOWN_S` | How close together the two presses must be, and the rest time after a sweep |
 | `CAMERA_TIMEOUT_S` | A camera colour older than this counts as "no camera" |
+| `RECOGNIZE_WINDOW_S` | How close together (seconds) both players must press RECOGNIZE |
 | `BITE_NEEDS_CAMOUFLAGE` | `False` lets BITE work without RECOGNIZE first |
 
 The defaults come from Bittle's own walking gait in the OpenCat firmware. They haven't been tested on a real robot yet. If a leg moves the wrong way or too far, change these numbers first. Start with small moves. If the robot falls over and tries to stand back up on its own, that's the firmware's fall recovery.

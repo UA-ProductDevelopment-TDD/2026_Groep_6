@@ -171,7 +171,8 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         await self.bite(front)
         status = await self.bite(back)
         self.assertFalse(self.game.biting)
-        self.assertEqual(status["camouflage"], {"done": False, "camera": True, "needed": True})
+        self.assertEqual({k: status["camouflage"][k] for k in ("done", "camera", "needed")},
+                         {"done": False, "camera": True, "needed": True})
 
     async def test_camera_colour_alone_changes_nothing(self):
         reply = await self.camera([255, 110.4, 300])
@@ -180,11 +181,15 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.game.colour)
         self.assertEqual(self.game.pending, [])
 
+    async def recognize_both(self, first, second):
+        await self.recognize(first)
+        return await self.recognize(second)
+
     async def test_recognize_takes_the_camera_colour(self):
-        front = await self.join("front")
+        front, back = await self.join("front"), await self.join("back")
         await self.camera([0, 0, 255])
         await self.camera([0, 200, 0])              # the camera now sees green
-        msgs = await self.recognize(front)
+        msgs = await self.recognize_both(front, back)
         self.assertTrue(self.game.camouflaged)
         self.assertEqual(self.game.colour, [0, 200, 0])
         self.assertEqual(self.game.pending, ["v 0 200 0"])  # the LEDs on the Bittle
@@ -193,12 +198,73 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(status["camouflage"]["done"])
         await self.camera([255, 0, 0])              # the camera sees something else...
         self.assertEqual(self.game.colour, [0, 200, 0])  # ...but the chameleon waits for the next RECOGNIZE
-        await self.recognize(front)
+        await self.recognize_both(back, front)
         self.assertEqual(self.game.pending, ["v 255 0 0"])  # only the newest colour goes to the robot
 
-    async def test_recognize_without_camera(self):
-        front = await self.join("front")
+    async def test_recognize_alone_waits_for_the_partner(self):
+        front, back = await self.join("front"), await self.join("back")
+        await self.camera([0, 200, 0])
         msgs = await self.recognize(front)
+        self.assertIn("Waiting for your partner to press RECOGNIZE", [m.get("text") for m in msgs])
+        partner = []
+        while True:
+            try:
+                partner.append(await asyncio.wait_for(back.receive_json(), timeout=0.2))
+            except asyncio.TimeoutError:
+                break
+        self.assertIn("Your partner pressed RECOGNIZE: press it too!", [m.get("text") for m in partner])
+        self.assertEqual([m for m in msgs if m["type"] == "status"][-1]["camouflage"]["waiting"], ["front"])
+        self.assertFalse(self.game.camouflaged)
+        self.assertIsNone(self.game.colour)
+
+    async def test_recognize_presses_too_far_apart(self):
+        front, back = await self.join("front"), await self.join("back")
+        await self.camera([0, 200, 0])
+        await self.recognize(front)
+        self.game.recognize_time["front"] -= server.RECOGNIZE_WINDOW_S + 1  # the partner was too late
+        await self.recognize(back)
+        self.assertFalse(self.game.camouflaged)
+
+    async def test_recognize_takes_one_photo_from_the_esp32_camera(self):
+        class FakeStillCamera:
+            photos = 0
+
+            def ready(self):
+                return True
+
+            async def still(self):
+                FakeStillCamera.photos += 1
+                return [10, 20, 230]
+
+        self.game.still_camera = FakeStillCamera()
+        front, back = await self.join("front"), await self.join("back")
+        self.assertTrue(self.game.camera_on())  # RECOGNIZE is not grey, without taking a photo
+        await self.recognize(front)
+        self.assertEqual(FakeStillCamera.photos, 0)  # no photo until both pressed
+        await self.recognize(back)
+        self.assertEqual(FakeStillCamera.photos, 1)  # exactly one photo
+        self.assertEqual(self.game.colour, [10, 20, 230])
+        self.assertTrue(self.game.camouflaged)
+
+    async def test_recognize_when_the_esp32_camera_is_away(self):
+        class DeadCamera:
+            def ready(self):
+                return True
+
+            async def still(self):
+                raise OSError("not reachable")
+
+        self.game.still_camera = DeadCamera()
+        front, back = await self.join("front"), await self.join("back")
+        await self.recognize(front)
+        msgs = await self.recognize(back)
+        self.assertIn("No colour from the camera", [m.get("text") for m in msgs])
+        self.assertFalse(self.game.camouflaged)
+
+    async def test_recognize_without_camera(self):
+        front, back = await self.join("front"), await self.join("back")
+        await self.recognize(front)
+        msgs = await self.recognize(back)
         self.assertIn("toast", [m["type"] for m in msgs])  # the phone says there is no camera colour
         self.assertFalse(self.game.camouflaged)
         self.assertEqual(self.game.pending, [])
@@ -207,7 +273,7 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         front = await self.join("front")
         await self.camera([255, 0, 0])
         self.game.seen_at -= server.CAMERA_TIMEOUT_S + 1  # the camera program stopped
-        await self.recognize(front)
+        await self.recognize_both(front, await self.join("back"))
         self.assertFalse(self.game.camouflaged)
 
     async def test_recognize_needs_a_role(self):

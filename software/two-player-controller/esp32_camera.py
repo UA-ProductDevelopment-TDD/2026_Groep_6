@@ -1,9 +1,10 @@
 """The ESP32-S3 camera, built into the two-player server.
 
 The XIAO ESP32-S3 Sense camera (the Arduino example CameraWebServer, or hardware/xiao-color-camera) gives one
-JPEG photo on http://<camera IP>/capture. The server fetches a photo a few times per second, measures the colour
-in the middle (the same way as software/chameleon-photo/webcam_to_leds.py) and remembers it as "the colour the
-camera sees". When a player presses RECOGNIZE, the chameleon takes that colour.
+JPEG photo on http://<camera IP>/capture. The server only asks for a photo when BOTH players press RECOGNIZE:
+then it takes one photo, measures the colour in the middle (the same way as
+software/chameleon-photo/webcam_to_leds.py) and the chameleon takes that colour. The rest of the time the camera
+is left alone, so it doesn't heat up.
 
 Where is the camera? The camera sketch gives itself a fixed IP that ends in .211 (STATIC_IP_LAST in the sketch),
 on the same network as the laptop. So with the laptop on the phone hotspot 192.168.236.x, the camera is
@@ -18,9 +19,7 @@ import urllib.request
 from pathlib import Path
 
 CAMERA_LAST_NUMBER = 211  # the camera's fixed IP ends in this number (STATIC_IP_LAST in the camera sketch)
-MEASURE_EVERY_S = 0.3     # time between colour measurements
-RETRY_AFTER_S = 2.0       # camera not reachable: try again after this long
-TIMEOUT_S = 3.0           # one photo may take this long over WiFi
+TIMEOUT_S = 5.0           # one photo may take this long (the camera may first have to wake up)
 
 
 def default_urls(laptop_ips):
@@ -72,33 +71,47 @@ class CameraColour:
         return list(tools.preview(led))
 
 
-async def camera_loop(game, urls):
-    """Keeps game.seen up to date with the colour the camera sees. Runs next to the robot loop, forever."""
-    try:
-        camera = CameraColour()
-    except ImportError as error:
-        print(f"Camera off: {error}. Install it once with:  pip install -r requirements.txt")
-        return
-    urls = [clean_url(url) for url in urls]
-    url, failures = None, 0
-    print("Camera: looking for it at " + " or ".join(u + "/capture" for u in urls))
-    while True:
-        for candidate in ([url] if url else urls):
+class StillCamera:
+    """The ESP32 camera, used only on demand: still() takes ONE photo and returns the colour in the middle.
+    Between photos the server leaves the camera alone, so it can sleep and stays cool."""
+
+    def __init__(self, urls):
+        self.urls = [clean_url(url) for url in urls]
+        self.url = None  # the address that worked last time
+        try:
+            self.camera = CameraColour()
+        except ImportError as error:
+            self.camera = None
+            print(f"Camera off: {error}. Install it once with:  pip install -r requirements.txt")
+
+    def ready(self):
+        return self.camera is not None
+
+    async def still(self):
+        """[r, g, b] of the middle of one fresh photo. Raises OSError when no camera answers."""
+        if not self.ready():
+            raise OSError("opencv-python is not installed")
+        error = None
+        for candidate in ([self.url] if self.url else []) + [u for u in self.urls if u != self.url]:
             try:
-                rgb = await asyncio.to_thread(camera.measure, candidate)
-            except (OSError, ValueError) as error:
-                failures += 1
-                if failures == 1 or failures % 30 == 0:
-                    print(f"Camera not reachable at {candidate} ({error}). Is it on, and on the same hotspot "
-                          "as this laptop? Open that address in a browser to check.")
+                rgb = await asyncio.to_thread(self.camera.measure, candidate)
+            except (OSError, ValueError) as problem:
+                error = problem
                 continue
-            if url != candidate or failures:
+            if candidate != self.url:
                 print(f"Camera connected: {candidate}")
-            url, failures = candidate, 0
-            game.camera_colour(rgb)
-            break
-        else:
-            url = None  # lost it: look at all addresses again
-            await asyncio.sleep(RETRY_AFTER_S)
-            continue
-        await asyncio.sleep(MEASURE_EVERY_S)
+            self.url = candidate
+            return rgb
+        self.url = None
+        raise OSError(f"camera not reachable at {' or '.join(self.urls)} ({error})")
+
+    async def check(self):
+        """One test photo at start-up, so you see right away whether the camera is found."""
+        if not self.ready():
+            return
+        print("Camera: looking for it at " + " or ".join(u + "/capture" for u in self.urls))
+        try:
+            await self.still()
+        except OSError as error:
+            print(f"Camera: {error}. Is it on, and on the same hotspot as this laptop? "
+                  "Open that address in a browser to check. RECOGNIZE tries again each time.")

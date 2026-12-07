@@ -41,12 +41,96 @@ const char* password = "aaaaaaaa";
 void startCameraServer();
 void setupLedFlash(int pin);
 
+// ===========================================================================
+// Groep 6: the camera only works when it's asked for a photo, so it doesn't heat up.
+// - The two-player server only asks for ONE photo (/capture) when both players press RECOGNIZE.
+// - The camera is switched off (esp_camera_deinit) after CAMERA_SLEEP_AFTER_MS without requests.
+//   The next request switches it on again (takes about half a second) and throws away the first
+//   CAMERA_WARMUP_FRAMES frames, so the exposure is right again. The live stream and the web page
+//   keep it on while you use them.
+// - WiFi power saving is on (WiFi.setSleep(true)): a little slower, but much cooler.
+// Settings you change on the web page are lost when the camera sleeps; set them in applySensorSettings().
+// ===========================================================================
+#define CAMERA_SLEEP_AFTER_MS 10000  // camera off after this long without requests
+#define CAMERA_WARMUP_FRAMES 5       // frames thrown away after waking up (exposure and colour settle)
+
+camera_config_t config;
+SemaphoreHandle_t cameraLock = NULL;
+bool cameraOn = false;
+volatile unsigned long cameraLastUse = 0;
+
+void applySensorSettings() {
+  sensor_t * s = esp_camera_sensor_get();
+  // initial sensors are flipped vertically and colors are a bit saturated
+  if (s->id.PID == OV3660_PID) {
+    s->set_vflip(s, 1); // flip it back
+    s->set_brightness(s, 1); // up the brightness just a bit
+    s->set_saturation(s, -2); // lower the saturation
+  }
+  // drop down frame size for higher initial frame rate (also enough to measure a colour)
+  if(config.pixel_format == PIXFORMAT_JPEG){
+    s->set_framesize(s, FRAMESIZE_QVGA);
+  }
+
+#if defined(CAMERA_MODEL_M5STACK_WIDE) || defined(CAMERA_MODEL_M5STACK_ESP32CAM)
+  s->set_vflip(s, 1);
+  s->set_hmirror(s, 1);
+#endif
+
+#if defined(CAMERA_MODEL_ESP32S3_EYE)
+  s->set_vflip(s, 1);
+#endif
+}
+
+// Switch the camera on if it is asleep. Returns true if it just woke up. Called by every web request
+// that uses the camera (app_httpd.cpp).
+bool cameraWake() {
+  cameraLastUse = millis();
+  bool woke = false;
+  xSemaphoreTake(cameraLock, portMAX_DELAY);
+  if (!cameraOn) {
+    esp_err_t err = esp_camera_init(&config);
+    if (err == ESP_OK) {
+      cameraOn = true;
+      woke = true;
+      applySensorSettings();
+    } else {
+      Serial.printf("Camera init failed with error 0x%x\n", err);
+    }
+  }
+  xSemaphoreGive(cameraLock);
+  cameraLastUse = millis();
+  return woke;
+}
+
+// Before one photo: switch on and throw away old frames, so the next esp_camera_fb_get() is a fresh photo.
+void cameraFreshFrame() {
+  int skip = cameraWake() ? CAMERA_WARMUP_FRAMES : 1;
+  for (int i = 0; i < skip; i++) {
+    camera_fb_t *fb = esp_camera_fb_get();
+    if (fb) esp_camera_fb_return(fb);
+  }
+  cameraLastUse = millis();
+}
+
+// Called from loop(): camera off when nobody asked for it for CAMERA_SLEEP_AFTER_MS.
+void cameraSleepWhenIdle() {
+  if (!cameraOn || millis() - cameraLastUse < CAMERA_SLEEP_AFTER_MS) return;
+  xSemaphoreTake(cameraLock, portMAX_DELAY);
+  if (cameraOn && millis() - cameraLastUse >= CAMERA_SLEEP_AFTER_MS) {
+    esp_camera_deinit();
+    cameraOn = false;
+    Serial.println("Camera asleep (no requests)");
+  }
+  xSemaphoreGive(cameraLock);
+}
+
 void setup() {
   Serial.begin(115200);
   Serial.setDebugOutput(true);
   Serial.println();
 
-  camera_config_t config;
+  cameraLock = xSemaphoreCreateMutex();
   config.ledc_channel = LEDC_CHANNEL_0;
   config.ledc_timer = LEDC_TIMER_0;
   config.pin_d0 = Y2_GPIO_NUM;
@@ -79,8 +163,8 @@ void setup() {
   if(config.pixel_format == PIXFORMAT_JPEG){
     if(psramFound()){
       config.jpeg_quality = 10;
-      config.fb_count = 2;
-      config.grab_mode = CAMERA_GRAB_LATEST;
+      config.fb_count = 1;                       // Groep 6: one buffer, no frames grabbed in advance
+      config.grab_mode = CAMERA_GRAB_WHEN_EMPTY; // (was 2 buffers + CAMERA_GRAB_LATEST: always capturing)
     } else {
       // Limit the frame size when PSRAM is not available
       config.frame_size = FRAMESIZE_SVGA;
@@ -99,33 +183,11 @@ void setup() {
   pinMode(14, INPUT_PULLUP);
 #endif
 
-  // camera init
-  esp_err_t err = esp_camera_init(&config);
-  if (err != ESP_OK) {
-    Serial.printf("Camera init failed with error 0x%x", err);
+  // camera init (it goes to sleep again by itself, see cameraSleepWhenIdle)
+  cameraWake();
+  if (!cameraOn) {
     return;
   }
-
-  sensor_t * s = esp_camera_sensor_get();
-  // initial sensors are flipped vertically and colors are a bit saturated
-  if (s->id.PID == OV3660_PID) {
-    s->set_vflip(s, 1); // flip it back
-    s->set_brightness(s, 1); // up the brightness just a bit
-    s->set_saturation(s, -2); // lower the saturation
-  }
-  // drop down frame size for higher initial frame rate
-  if(config.pixel_format == PIXFORMAT_JPEG){
-    s->set_framesize(s, FRAMESIZE_QVGA);
-  }
-
-#if defined(CAMERA_MODEL_M5STACK_WIDE) || defined(CAMERA_MODEL_M5STACK_ESP32CAM)
-  s->set_vflip(s, 1);
-  s->set_hmirror(s, 1);
-#endif
-
-#if defined(CAMERA_MODEL_ESP32S3_EYE)
-  s->set_vflip(s, 1);
-#endif
 
 // Setup LED FLash if LED pin is defined in camera_pins.h
 #if defined(LED_GPIO_NUM)
@@ -133,7 +195,7 @@ void setup() {
 #endif
 
   WiFi.begin(ssid, password);
-  WiFi.setSleep(false);
+  WiFi.setSleep(true);  // Groep 6: WiFi power saving on, so the camera board stays cooler
 
   while (WiFi.status() != WL_CONNECTED) {
     delay(500);
@@ -150,6 +212,7 @@ void setup() {
 }
 
 void loop() {
-  // Do nothing. Everything is done in another task by the web server
-  delay(10000);
+  // Everything is done in another task by the web server. Here we only switch the camera off when idle.
+  cameraSleepWhenIdle();
+  delay(500);
 }

@@ -118,7 +118,7 @@
 
 <section id="pick">
   <h1>Bittle Duo · Horizontal</h1>
-  <p>One of you steers the two front legs, the other the two back legs. Press <b>RECOGNIZE</b> so the chameleon takes the colour the camera sees, then hit <b>BITE</b> together and the tongue shoots out.</p>
+  <p>One of you steers the two front legs, the other the two back legs. Both press <b>RECOGNIZE</b> so the camera takes a photo and the chameleon takes its colour, then hit <b>BITE</b> together and the tongue shoots out.</p>
   <div class="pair">
     <button data-role="front">FRONT LEGS<small id="cnt-front">free</small></button>
     <button data-role="back">BACK LEGS<small id="cnt-back">free</small></button>
@@ -490,7 +490,8 @@ function drawDog() {
   const note = bite.active ? null
     : camouflage.done ? ['Camouflaged! BITE is ready', 'var(--up)']
     : !camouflage.needed ? null
-    : camouflage.camera ? ['Aim the camera, then press RECOGNIZE', 'var(--muted)']
+    : camouflage.photo ? ['Taking a photo...', 'var(--muted)']
+    : camouflage.camera ? ['Aim the camera, then BOTH press RECOGNIZE', 'var(--muted)']
     : ['Start the camera to use RECOGNIZE', 'var(--muted)'];
   if (note) s += `<text x="160" y="40" fill="${note[1]}" font-size="11" font-weight="700" text-anchor="middle" font-family="system-ui">${note[0]}</text>`;
   if (bite.active) s += `<text x="160" y="40" fill="var(--tongue)" font-size="14" font-weight="800" text-anchor="middle" font-family="system-ui">TONGUE!</text>`;

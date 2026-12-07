@@ -1,4 +1,4 @@
-"""The built-in ESP32 camera: a fake camera on this laptop gives a photo, the server must see its colour.
+"""The built-in ESP32 camera: a fake camera on this laptop gives one photo, the server must see its colour.
 No real camera needed. Skipped when opencv-python is not installed."""
 
 import asyncio
@@ -37,14 +37,6 @@ def fake_camera(photo):
     return server
 
 
-class FakeGame:
-    def __init__(self):
-        self.seen = None
-
-    def camera_colour(self, rgb):
-        self.seen = rgb
-
-
 class AddressTest(unittest.TestCase):
     def test_camera_is_211_on_the_laptops_network(self):
         self.assertEqual(esp32_camera.default_urls(["192.168.236.39", "127.0.0.1"]), ["http://192.168.236.211"])
@@ -54,27 +46,25 @@ class AddressTest(unittest.TestCase):
 
 
 @unittest.skipIf(cv2 is None, "opencv-python not installed")
-class CameraLoopTest(unittest.IsolatedAsyncioTestCase):
-    async def test_server_sees_the_colour_of_the_photo(self):
+class StillCameraTest(unittest.IsolatedAsyncioTestCase):
+    async def test_one_photo_gives_the_colour_in_the_middle(self):
         image = np.full((240, 320, 3), 200, np.uint8)  # light grey room ...
         image[60:180, 80:240] = (30, 30, 220)          # ... with a red object in the middle (BGR)
         server = fake_camera(cv2.imencode(".jpg", image)[1].tobytes())
-        game = FakeGame()
-        dead = "http://127.0.0.1:1"  # nothing listens here: the loop must go on to the next address
-        task = asyncio.create_task(esp32_camera.camera_loop(game, [dead, f"http://127.0.0.1:{server.server_port}"]))
+        dead = "http://127.0.0.1:1"  # nothing listens here: it must go on to the next address
+        camera = esp32_camera.StillCamera([dead, f"http://127.0.0.1:{server.server_port}"])
         try:
-            for _ in range(50):
-                if game.seen:
-                    break
-                await asyncio.sleep(0.1)
+            r, g, b = await camera.still()
         finally:
-            task.cancel()
             server.shutdown()
-        self.assertIsNotNone(game.seen)
-        r, g, b = game.seen
         self.assertGreater(r, 100)
         self.assertLess(g, r / 2)
         self.assertLess(b, r / 2)
+
+    async def test_no_camera_raises(self):
+        camera = esp32_camera.StillCamera(["http://127.0.0.1:1"])
+        with self.assertRaises(OSError):
+            await camera.still()
 
 
 if __name__ == "__main__":

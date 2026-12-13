@@ -110,6 +110,12 @@
   #camoBtn.done { box-shadow:0 0 0 2px var(--camo, #fff), 0 0 8px 1px var(--camo, #fff); }
   #camoBtn.down { filter:none; }
   #camoBtn.shake { animation:shake .35s ease-in-out; }
+  /* messages from the laptop (RECOGNIZE: "press it too", "taking a photo", "no colour"), like the waiting sign */
+  #toast { position:fixed; left:50%; top:max(8px, env(safe-area-inset-top)); z-index:20; translate:-50% 0;
+    padding:6px 16px; border-radius:12px; border:2px solid #fbe9c8; background:linear-gradient(#e29245, #c06a26 60%, #9c5019);
+    color:#fffbe9; font-family:var(--font); font-weight:700; font-size:14px; text-align:center; max-width:80vw;
+    box-shadow:0 3px 8px rgba(0,0,0,.45); opacity:0; transition:opacity .25s; pointer-events:none; }
+  #toast.show { opacity:1; }
   .knob.lifted { filter:drop-shadow(0 0 6px #f4ffb0) drop-shadow(0 0 3px #fff); }
   .foot.lifted { filter:drop-shadow(0 0 5px #fff); }
   .knob.grab { filter:drop-shadow(0 0 5px #fff); }
@@ -151,6 +157,7 @@
 </head>
 <body>
 
+<div id="toast" role="status"></div>
 <div id="rotate"><div class="phone"></div>Turn your phone<span style="font-weight:400">Kameleon GO! is played in landscape.</span></div>
 
 <!-- shared drawing bits: the pink tongue tip and circle clips for the round pieces -->
@@ -294,9 +301,9 @@ let round = { seats:[], picked:null, split:null, over:false, remaining:null, len
 let timerAt = null;               // {secs, t}: remaining seconds at local time t, so the timer counts down between messages
 let bite = { pressed:[], active:false, cooldown:false };
 let biteHeld = false;
-// Chameleon colour [r, g, b] from the laptop (null = none). The camera keeps sending the colour it sees; tapping
-// "camouflage" on the chameleon takes that colour, and then the tongue unlocks (camouflage.done).
-// camouflage.camera: the camera sent a colour in the last few seconds.
+// Chameleon colour [r, g, b] from the laptop (null = none). When both players tap "camouflage" on the chameleon
+// (= RECOGNIZE), the camera takes one photo and the chameleon takes its colour; then the tongue unlocks (camouflage.done).
+// camouflage.camera: a camera is ready; .waiting: roles that tapped and wait for their partner; .photo: taking it now.
 // This page has no test colour buttons (they would not fit in the design); without a camera, use the
 // buttons on the other page (/) or POST /api/colour (see the README).
 let colour = null, camouflage = { done:false, camera:false, needed:true };
@@ -409,7 +416,7 @@ function connect() {
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
     if (msg.type === 'seat') { me = msg.player; full = msg.player == null; asked = false; render(); return; }
-    if (msg.type === 'toast') { $('camoBtn').classList.remove('shake'); void $('camoBtn').offsetWidth; $('camoBtn').classList.add('shake'); return; }
+    if (msg.type === 'toast') return toast(msg.text);
     if (msg.type !== 'status') return;
     players = msg.players || {};
     if (msg.roles) for (const r in msg.roles) ROLES[r] = { legs: msg.roles[r] };
@@ -589,9 +596,14 @@ $('bite').addEventListener('pointerup', () => setBite(false));
 $('bite').addEventListener('pointercancel', () => setBite(false));
 $('bite').addEventListener('contextmenu', e => e.preventDefault());
 
-// camouflage: like RECOGNIZE on main, the laptop takes the colour the camera sees now (and unlocks TONG).
-// No camera colour yet: the laptop sends a toast and the button shakes "not yet".
+// camouflage = RECOGNIZE (the server's flow): both players tap it, then the camera takes one photo and the chameleon
+// takes its colour (and TONG unlocks). The laptop's messages ("press it too", "taking a photo"...) show as a toast.
 $('camoBtn').addEventListener('click', () => send({type:'recognize'}));
+let toastTimer = null;
+function toast(text) {     // a message from the laptop, for a few seconds
+  $('toast').textContent = text; $('toast').classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2600);
+}
 
 // ---------- walking guide: ghost knobs show where to move your sliders to walk ----------
 // The same idea as the guide on main's old horizontal page, made for one slider per leg: slider up = the foot lifts
@@ -654,7 +666,10 @@ function renderPlay() {
   $('camoBtn').classList.toggle('ask', locked);
   $('camoBtn').classList.toggle('done', camouflage.done);
   $('camoBtn').style.setProperty('--camo', colour ? rgbCss(colour) : '#fff');
-  $('camoBtn').title = camouflage.camera ? 'Take the camera colour' : 'No camera colour yet';
+  $('camoBtn').title = !camouflage.camera ? 'No camera yet'
+    : camouflage.photo ? 'Taking a photo...'
+    : (camouflage.waiting || []).includes(role) ? 'Waiting for your partner to tap camouflage'
+    : 'Tap together with your partner: the camera takes the colour';
   showChameleonColour(colour);
 }
 

@@ -1530,6 +1530,20 @@ void reaction() {  // Reminder:  reaction() is repeatedly called in the "forever
                                  // 10 4 0, 15 10 0 4 0:100>
           break;
         }
+#ifdef CHAMELEON_LED
+      case T_CHAMELEON:  // chameleon LED colour, e.g. "v 255 0 0" (see chameleonLed.h)
+        {
+          chameleonCommand(newCmd);
+          break;
+        }
+#endif
+#ifdef CHAMELEON_TONGUE
+      case T_TONGUE:  // chameleon tongue servo, e.g. "y" flicks, "y out", "y 30" (see chameleonTongue.h)
+        {
+          tongueCommand(newCmd);
+          break;
+        }
+#endif
       default:
         {
           printToAllPorts("Undefined token!");
@@ -1586,6 +1600,8 @@ void reaction() {  // Reminder:  reaction() is repeatedly called in the "forever
                              / (!fineAdjustQ && !mpuQ ? 4 : 1)                        // reduce the adjust if not using mpu6050
 #endif
                          )));
+      if (!strncmp(skill->skillName, "chm", 3))  // the chameleon walk plays slower than the other gaits
+        delay(CHAMELEON_FRAME_DELAY);
     }
     if (skill->period < 0) {
       if (!strcmp(skill->skillName, "fd")) {  // need to optimize logic to combine "rest" and "fold"

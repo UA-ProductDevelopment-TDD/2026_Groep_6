@@ -74,6 +74,7 @@ Before the first real run, check each joint in **Servo setup** (see [Connect the
 - **Create & import** brings in your own robot (a ZIP with a URDF or Xacro file and its meshes) or environment meshes (OBJ, STL or GLB, in metres, Z up), or adds a copy of Bittle.
 - **Edit robot** opens the Robot Editor: the robot's structure, its **Sensors** (add an IMU / gyro, or a floor colour camera, to a link) and its **URDF source**.
 - **Floor colour camera and LEDs**: **Edit robot → Sensors → ＋ Add floor colour camera** puts the XIAO ESP32-S3 Sense camera under Bittle's chest, looking down, and two strips of 4 LEDs on its back. A cone under the dog shows what the camera sees, in the colour it measures; the LEDs fade to that colour, made brighter and more vivid the same way the real camera's firmware does it. The sensor card shows both colours as #hex. **▦ Floor tile** (in **Create & import**) adds a flat coloured tile; select it and pick a **Surface colour** to change it at once, even while Bittle stands on it. In Python: `ctx.get_floor_color()` (`hex` = floor, `led_hex` = LEDs).
+- **Chameleon walk** (the standard gait in **Robot control → Move**): Bittle walks like a chameleon. It moves one foot at a time, in the order left front, right back, right front, left back. Each foot lifts high and hovers while the body freezes, then reaches forward and is put down slowly. The body rocks back while a front foot is up and forward while a back foot is up. It is about three times slower than Walk. Commands: `kchmF` forward, `kchmL` / `kchmR` turning. The real robot needs our firmware (`arduino/src`), which has this gait; Petoi's own firmware answers `?`. To change the walk, edit the settings in `app/tools/chameleon_gait.py` (see the developer guide).
 - **Save project** downloads the whole experiment as one file; **Open project** restores it. The Studio also saves your work by itself and restores it at the next start.
 
 ### Control the robot
@@ -81,7 +82,7 @@ Before the first real run, check each joint in **Servo setup** (see [Connect the
 Every control in Robot control moves the simulated Bittle; with a robot connected it moves the real one too. **■ Stop** in the top bar, or **Esc**, stops both.
 
 - **Joints**: one slider per servo, laid out like Petoi's Skill Composer. **Zero pose** sets them all to 0.
-- **Move**: pick a gait (Walk, Trot, Crawl…), then steer with the direction pad; **■** stops. Gaits loop until another command.
+- **Move**: pick a gait (Chameleon, Walk, Trot, Crawl…), then steer with the direction pad; **■** stops. Gaits loop until another command. **Chameleon** is the standard gait (see below).
 - **Postures**: poses, head directions, and setup and fall postures.
 - **Skills**: Petoi's built-in tricks, in groups. Those marked ⚠ need free space and a soft floor. **▶ Play last skill** repeats the last one.
 - **My skills**: your saved functions as one-click buttons.
@@ -158,4 +159,4 @@ Bittle-studio/
 
 The [developer guide](docs/developer-guide.md) says how it works inside: the code, the robot protocol, the APIs, importing, the Python runner, the physics and its limits, the sources and licences, and how to test changes (`dev-tools/run-tests.cmd` or `dev-tools/run-tests.sh`).
 
-Gavin
+Gavin

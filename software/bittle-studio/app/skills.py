@@ -11,6 +11,9 @@ from pathlib import Path
 
 DATA = Path(__file__).resolve().parent / 'petoi_skills.json'
 GAIT_FRAME_S = .02          # one gait frame per 20 ms, matching the walking speed checked in physics
+# Gaits the firmware plays slower: name prefix -> seconds per frame. The chameleon walk (kchmF/L/R) waits an extra
+# CHAMELEON_FRAME_DELAY (20 ms, OpenCat.h) after every frame.
+SLOW_GAITS = {'chm': .04}
 POSTURE_S = .4              # transition into a posture
 JOINT_COMMAND_S = .25       # transition for m / i joint commands
 MIRROR = {8: 9, 9: 8, 10: 11, 11: 10, 12: 13, 13: 12, 14: 15, 15: 14}
@@ -64,7 +67,8 @@ def _skill_plan(name, mapping):
         return {'name': name, 'segments': [(POSTURE_S, _pose(rows[0], smap, ratio))], 'loop_from': None, 'ease': True}
     if entry['type'] == 'gait':
         # Ease into the first frame, then loop all frames until another command arrives.
-        segments = [(POSTURE_S, _pose(rows[0], smap, ratio))] + [(GAIT_FRAME_S, _pose(row, smap, ratio)) for row in rows]
+        frame_s = next((s for prefix, s in SLOW_GAITS.items() if name.startswith(prefix)), GAIT_FRAME_S)
+        segments = [(POSTURE_S, _pose(rows[0], smap, ratio))] + [(frame_s, _pose(row, smap, ratio)) for row in rows]
         return {'name': name, 'segments': segments, 'loop_from': 1}
     first, last, repeats = entry['loop']
     order = list(range(first)) + list(range(first, last + 1)) * max(1, repeats) + list(range(last + 1, len(rows)))

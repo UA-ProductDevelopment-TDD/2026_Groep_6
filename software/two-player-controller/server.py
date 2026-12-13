@@ -9,6 +9,9 @@ Run:  python server.py --serial COM5      (USB cable)
       python server.py --ble               (Bluetooth, finds the Bittle itself)
       python server.py --studio            (the simulated Bittle in Bittle Studio)
       python server.py --dry-run           (no robot, just prints the commands)
+The ESP32 camera (chameleon colour) is built in: the server finds it by itself at <hotspot>.211, and
+takes one photo only when both players press RECOGNIZE.
+Use --camera URL for another address, or --no-camera to switch it off.
 Add --legs natural to try the natural leg movement (see README).
 
 The landscape game Kameleon GO! (start, choose, 5-minute round, end) is at /horizontal.
@@ -25,6 +28,8 @@ from bisect import bisect_left
 from pathlib import Path
 
 from aiohttp import web, WSMsgType
+
+from esp32_camera import StillCamera, default_urls
 
 # --------------------------------------------------------------------------
 # Tuning. Angles are in degrees, as the OpenCat firmware uses them.
@@ -49,49 +54,32 @@ FRONT = {"center": 42, "range": 28, "knee_at_front": 0, "knee_slope": 0.45}
 BACK = {"center": 48, "range": 26, "knee_at_front": 0, "knee_slope": 0.45}
 LIFT_DEGREES = 35       # how far the knee folds when the foot is fully lifted
 SEND_RATE_HZ = 15       # how often new angles go to the robot (max)
-START_COMMANDS = ["gb"]  # gyro balancing off, so the robot doesn't fight the players
+START_COMMANDS = ["gb", "y in"]  # gyro balancing off, so the robot doesn't fight the players; tongue in (not biting)
 PARTNER = {"left": "right", "right": "left", "front": "back", "back": "front", "diag1": "diag2", "diag2": "diag1"}
 
 # BITE button (on /horizontal). It only works when both players of a pair press within
-# BITE_WINDOW_S of each other. Then the head servo sweeps through its whole range, as a
-# test that the servo works before the head is rebuilt into the chameleon's tongue.
-# A full 360 degrees isn't possible: the firmware limits the Bittle's head (joint 0) to
-# -120..120 degrees (angleLimit in software/arduino/src/OpenCat.h), so the sweep goes all the
-# way to one side, all the way to the other side and back to the middle.
-HEAD_JOINT = 0
-HEAD_LIMITS = (-120, 120)
-HEAD_SPIN = [  # (head angle in degrees, time in seconds since the bite)
-    (0, 0.0),
-    (-120, 0.6),   # all the way to one side...
-    (-120, 0.8),   # ...and wait there briefly, so the servo really gets to the end
-    (120, 2.0),    # all the way to the other side
-    (120, 2.2),
-    (0, 2.8),      # back to the middle
-]
-HEAD_SPIN_STEP_S = 0.05  # how often a new head angle is sent during the sweep
-BITE_EXTRA_COMMANDS = ["b 20 8"]  # sent when the bite starts (a beep); [] for silence
+# BITE_WINDOW_S of each other. Then the chameleon's tongue shoots out: the server sends
+# TONGUE_COMMAND to the Bittle. "y flick" is the tongue servo command in the firmware
+# (src/chameleonTongue.h): tongue out, hold, back in. Which servo is the tongue is set there with
+# TONGUE_JOINT (socket 14), not here, so BITE never moves the head (joint 0).
+TONGUE_COMMAND = "y flick"
+TONGUE_S = 0.8         # how long the tongue is out in the drawing on the phones
+BITE_EXTRA_COMMANDS = []  # extra commands sent when the bite starts, e.g. ["b 20 8"] for a beep
+                          # (the firmware keeps the beeper silent with the tongue servo, see sound.h)
 BITE_WINDOW_S = 0.5    # how close together the two presses must be
-BITE_COOLDOWN_S = 1.0  # rest time after the sweep before BITE works again
+BITE_COOLDOWN_S = 1.0  # rest time after the tongue before BITE works again
 
-# Chameleon colour. A camera program (for now the webcam script of the software pair) sends the colour
-# it sees to POST /api/colour. The server only remembers it. When a player taps "camouflage" (the
-# chameleon's back on the horizontal page; RECOGNIZE on main's old page), the chameleon takes the colour
-# the camera sees right then: the server sends "v r g b" to the Bittle (the chameleon LED command in the
-# firmware, chameleonLed.h), the chameleon on the phones takes the colour, and BITE (the tongue) unlocks.
-# Firmware without the v command simply ignores the line.
+# Chameleon colour. RECOGNIZE only works when BOTH players of a pair press it (each on their own
+# phone, within RECOGNIZE_WINDOW_S of each other). Then the ESP32 camera (esp32_camera.py, built in) takes ONE
+# photo and the chameleon takes the colour in the middle of it. The camera takes no photos in between, so it
+# stays cool. Without the ESP32 camera (--no-camera), a camera program (webcam_to_leds.py --server, via
+# POST /api/colour) keeps sending the colour it sees, and RECOGNIZE takes the newest one. The server sends "v r g b" to the
+# Bittle (the chameleon LED command in the firmware, src/chameleonLed.h), the chameleon on the
+# phones takes the colour, and BITE (the tongue) unlocks.
 CHAMELEON_COMMAND = "v"
-CAMERA_TIMEOUT_S = 5.0     # a camera colour older than this counts as "no camera"
-BITE_NEEDS_CAMOUFLAGE = True  # False: BITE works without a colour, like before
-# Test buttons (start the server with --colour-buttons): the phones show these colours, and tapping one
-# acts as if the camera saw it and a player tapped camouflage. Handy while there is no camera.
-# Both pages get this list from the server.
-CHAMELEON_COLOURS = [
-    {"name": "red", "rgb": [255, 0, 0]}, {"name": "orange", "rgb": [255, 110, 0]},
-    {"name": "yellow", "rgb": [255, 210, 0]}, {"name": "green", "rgb": [0, 220, 0]},
-    {"name": "cyan", "rgb": [0, 220, 255]}, {"name": "blue", "rgb": [0, 60, 255]},
-    {"name": "purple", "rgb": [150, 0, 255]}, {"name": "pink", "rgb": [255, 60, 150]},
-    {"name": "white", "rgb": [255, 255, 255]},
-]
+CAMERA_TIMEOUT_S = 5.0        # a colour from a camera program older than this counts as "no camera"
+RECOGNIZE_WINDOW_S = 5.0      # how close together the two RECOGNIZE presses must be
+BITE_NEEDS_CAMOUFLAGE = True  # False: BITE works without RECOGNIZE first
 
 # Kameleon GO! rounds (the horizontal page). Each phone presses START and gets a seat: player 1 or 2.
 # With both seated, one of them picks a split and confirms; player 1 gets the first role of that split,
@@ -101,6 +89,8 @@ GAME_S = 5 * 60
 
 ble_service = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"  # Petoi BLE UART
 ble_rx_char = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  # we write commands here
+ble_tx_char = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"  # the robot answers here
+DEBUG = False  # --debug: print every command sent and every answer from the robot
 
 STATIC = Path(__file__).parent / "static"
 
@@ -176,38 +166,29 @@ def natural_leg_angles(name, swing, lift):
 LEG_STYLES = {"simple": leg_angles, "natural": natural_leg_angles}
 
 
-def head_angle_at(t):
-    """Head angle t seconds into the sweep, moving in straight lines between HEAD_SPIN points."""
-    for (a0, t0), (a1, t1) in zip(HEAD_SPIN, HEAD_SPIN[1:]):
-        if t < t1:
-            return a0 + (a1 - a0) * (t - t0) / (t1 - t0)
-    return HEAD_SPIN[-1][0]  # exactly the last angle, without rounding errors
-
-
 def clean_rgb(rgb):
     """[r, g, b] from a phone or camera as whole numbers 0-255; None stays None (= no colour)."""
     return None if rgb is None else [int(clamp(round(float(c)), 0, 255)) for c in rgb]
 
 
-
 class Game:
-    def __init__(self, legs="simple", colour_buttons=False):
+    def __init__(self, legs="simple"):
         self.leg_angles = LEG_STYLES[legs]
         self.legs = {name: {"swing": 0.0, "lift": 0.0} for name in LEGS}
         self.players = {role: set() for role in ROLES}
         self.changed = asyncio.Event()
-        self.pending = []    # one-off commands (the BITE beep) for the robot loop to send
+        self.pending = []    # one-off commands (beep, tongue, colour) for the robot loop to send
         self.bite_held = {}  # websocket -> role, while that player holds BITE
         self.bite_time = {}  # role -> time of its last BITE press
-        self.head = 0.0
-        self.head_used = False  # the head only joins the robot command after the first BITE
-        self.spinning = False
+        self.biting = False  # the tongue is out
         self.bite_ready_at = 0.0
         self.colour = None      # chameleon LED colour as [r, g, b] (0-255), None = off
         self.seen = None        # the colour the camera sees right now
         self.seen_at = -99.0    # when the camera last sent it
-        self.camouflaged = False  # a player tapped camouflage and took a camera colour: BITE is unlocked
-        self.colour_buttons = colour_buttons  # phones may set the colour with test buttons
+        self.camouflaged = False  # RECOGNIZE took a camera colour: BITE is unlocked
+        self.still_camera = None  # esp32_camera.StillCamera: one photo per RECOGNIZE (None = camera program)
+        self.recognize_time = {}  # role -> time of its last RECOGNIZE press
+        self.taking_photo = False
         self.on_change = None   # async function that tells the phones (set by make_app)
         self.sockets = set()    # every connected phone, with or without a role
         # Kameleon GO! round
@@ -257,6 +238,54 @@ class Game:
         if self.on_change:
             asyncio.get_running_loop().create_task(self.on_change())
 
+    def camera_colour(self, rgb):
+        """The camera sees rgb ([r, g, b] 0-255, or None for no colour). Only remembered: RECOGNIZE uses it."""
+        self.seen = clean_rgb(rgb)
+        self.seen_at = asyncio.get_running_loop().time()
+
+    def camera_on(self):
+        """True when RECOGNIZE can get a colour: the ESP32 camera is set up, or a camera program keeps sending."""
+        if self.still_camera is not None:
+            return self.still_camera.ready()
+        return asyncio.get_running_loop().time() - self.seen_at <= CAMERA_TIMEOUT_S
+
+    def press_recognize(self, role):
+        """A player pressed RECOGNIZE. True when the partner pressed it too (within RECOGNIZE_WINDOW_S):
+        then it's time to take the colour. Otherwise this press waits for the partner."""
+        now = asyncio.get_running_loop().time()
+        self.recognize_time[role] = now
+        if now - self.recognize_time.get(PARTNER[role], -99) > RECOGNIZE_WINDOW_S or self.taking_photo:
+            return False
+        self.recognize_time.clear()
+        return True
+
+    def recognize_waiting(self):
+        """Roles that pressed RECOGNIZE and wait for their partner."""
+        now = asyncio.get_running_loop().time()
+        return sorted(r for r, t in self.recognize_time.items() if now - t <= RECOGNIZE_WINDOW_S)
+
+    async def recognize(self):
+        """Both players pressed RECOGNIZE: the chameleon takes the colour the camera sees now.
+        With the ESP32 camera that is one fresh photo. Returns the new colour, or None when there is none."""
+        if self.still_camera is not None:
+            self.taking_photo = True
+            try:
+                rgb = await self.still_camera.still()
+            except OSError as error:
+                print(f"RECOGNIZE: no photo from the camera ({error})")
+                return None
+            finally:
+                self.taking_photo = False
+        elif self.camera_on():
+            rgb = self.seen
+        else:
+            return None
+        if rgb is None:
+            return None
+        self.set_colour(rgb)
+        self.camouflaged = True
+        return self.colour
+
     def new_round(self):
         """Back to the menu ("Opnieuw")."""
         if self._round_timer:
@@ -264,25 +293,6 @@ class Game:
             self._round_timer = None
         self.split = self.picked = self.round_end = None
         self.over = False
-
-    def camera_colour(self, rgb):
-        """The camera sees rgb ([r, g, b] 0-255, or None for no colour). Only remembered: camouflage uses it."""
-        self.seen = clean_rgb(rgb)
-        self.seen_at = asyncio.get_running_loop().time()
-
-    def camera_on(self):
-        """True while a camera program keeps sending colours."""
-        return asyncio.get_running_loop().time() - self.seen_at <= CAMERA_TIMEOUT_S
-
-    def recognize(self):
-        """A player tapped camouflage: the chameleon takes the colour the camera sees now (the same as
-        RECOGNIZE on main). Returns the new colour, or None when the camera sends nothing (or sees no colour)."""
-        if not self.camera_on() or self.seen is None:
-            return None
-        self.set_colour(self.seen)
-        self.camouflaged = True
-        print(f"Camouflaged: {self.colour}, BITE is unlocked")
-        return self.colour
 
     def set_colour(self, rgb):
         """Set the chameleon LEDs to rgb ([r, g, b], 0-255), or turn them off with None."""
@@ -294,7 +304,7 @@ class Game:
         self.changed.set()
 
     def press_bite(self, ws, role, pressed, on_change):
-        """A player pressed (or let go of) BITE. Returns True if this press started the head sweep."""
+        """A player pressed (or let go of) BITE. Returns True if this press started the tongue."""
         now = asyncio.get_running_loop().time()
         if not pressed:
             self.bite_held.pop(ws, None)
@@ -303,39 +313,27 @@ class Game:
         self.bite_time[role] = now
         partner = PARTNER[role]
         together = partner in self.bite_held.values() or now - self.bite_time.get(partner, -99) <= BITE_WINDOW_S
-        locked = BITE_NEEDS_CAMOUFLAGE and not self.camouflaged  # no colour from the camera yet
-        if not together or locked or self.spinning or now < self.bite_ready_at:
+        locked = BITE_NEEDS_CAMOUFLAGE and not self.camouflaged  # RECOGNIZE wasn't pressed yet
+        if not together or locked or self.biting or now < self.bite_ready_at:
             return False
         self.bite_time.clear()
-        self.spinning = self.head_used = True
-        self.bite_ready_at = now + HEAD_SPIN[-1][1] + BITE_COOLDOWN_S
+        self.biting = True
+        self.bite_ready_at = now + TONGUE_S + BITE_COOLDOWN_S
         self.pending.extend(BITE_EXTRA_COMMANDS)
-        asyncio.get_running_loop().create_task(self._spin_head(on_change))
+        self.pending.append(TONGUE_COMMAND)
+        self.changed.set()
+        asyncio.get_running_loop().create_task(self._tongue(on_change))
         return True
 
-    async def _spin_head(self, on_change):
-        loop = asyncio.get_running_loop()
-        start, end = loop.time(), HEAD_SPIN[-1][1]
-        last_broadcast = -1.0
-        while True:
-            t = min(loop.time() - start, end)
-            self.head = head_angle_at(t)
-            self.changed.set()
-            if t - last_broadcast >= 0.1 or t >= end:  # the phones redraw about 10 times a second
-                last_broadcast = t
-                await on_change()
-            if t >= end:
-                break
-            await asyncio.sleep(HEAD_SPIN_STEP_S)
-        self.spinning = False
+    async def _tongue(self, on_change):
+        await asyncio.sleep(TONGUE_S)
+        self.biting = False
         await on_change()
         await asyncio.sleep(BITE_COOLDOWN_S)
         await on_change()  # so the BITE button lights up again
 
     def command(self):
         parts = ["i"]
-        if self.head_used:
-            parts += [str(HEAD_JOINT), str(round(clamp(self.head, *HEAD_LIMITS)))]
         for name, leg in LEGS.items():
             shoulder, knee = self.leg_angles(name, **self.legs[name])
             parts += [str(leg["shoulder"]), str(shoulder), str(leg["knee"]), str(knee)]
@@ -354,15 +352,14 @@ class Game:
             "roles": ROLES,  # the phone page takes each role's legs from here
             # joint angles the robot gets, so the horizontal page can draw the legs without its own formula
             "angles": {name: self.leg_angles(name, **leg) for name, leg in self.legs.items()},
-            "head": round(self.head),
             "colour": self.colour,  # chameleon LED colour [r, g, b], or None when off
             "camouflage": {
-                "done": self.camouflaged,       # a player took a camera colour: BITE is unlocked
+                "done": self.camouflaged,       # RECOGNIZE took a colour: BITE is unlocked
                 "camera": self.camera_on(),     # a camera program is sending colours
                 "needed": BITE_NEEDS_CAMOUFLAGE,
+                "waiting": self.recognize_waiting(),  # roles that pressed RECOGNIZE, waiting for their partner
+                "photo": self.taking_photo,           # the camera is taking the photo right now
             },
-            # test colour buttons; an empty list hides them on the phones
-            "palette": CHAMELEON_COLOURS if self.colour_buttons else [],
             "round": {  # Kameleon GO! (horizontal page)
                 "seats": sorted(self.seats.values()),  # player numbers that pressed START
                 "splits": SPLITS,
@@ -375,7 +372,7 @@ class Game:
             },
             "bite": {
                 "pressed": sorted(set(self.bite_held.values())),  # roles holding BITE right now
-                "active": self.spinning,                          # the head sweep is running
+                "active": self.biting,                            # the tongue is out
                 "cooldown": asyncio.get_running_loop().time() < self.bite_ready_at,
             },
         }
@@ -397,8 +394,14 @@ class SerialRobot:
     async def connect(self):
         import serial  # pyserial
 
-        self.serial = serial.Serial(self.port, 115200, timeout=0.1)
-        await asyncio.sleep(2)  # the board may reset when the port opens
+        # Open with DTR and RTS low: Windows raises them by default, and on the BiBoard (ESP32) that holds the
+        # boot pin low, so the robot starts in "waiting for download" mode instead of running the firmware.
+        self.serial = serial.Serial(None, 115200, timeout=0.1)
+        self.serial.port = self.port
+        self.serial.dtr = False
+        self.serial.rts = False
+        self.serial.open()
+        await asyncio.sleep(3)  # the board may still restart when the port opens: give it time to boot
         threading.Thread(target=self._print_replies, daemon=True).start()
         print(f"Connected to the Bittle on {self.port}")
 
@@ -433,19 +436,74 @@ class BleRobot:
             raise SystemExit(
                 "No Bittle found. Is it switched on, and disconnected from the phone app?"
             )
+        if len(matches) > 1:
+            print("Several Bittles found: " + ", ".join(d.name or d.address for d in matches) +
+                  ". Using the first one; pick yours with --ble <part of its name>, e.g. --ble Bittle14")
         device = matches[0]
         self.client = BleakClient(device)
         await self.client.connect()
-        char = self.client.services.get_characteristic(ble_rx_char)
-        self.chunk = max(20, char.max_write_without_response_size)
+        self.chunk = 20  # the firmware handles one BLE packet of at most 20 bytes as one command
+        self.last_angles = {}  # joint -> angle the robot already got (see send)
         print(f"Connected to {device.name} over Bluetooth")
+        try:
+            await self.client.start_notify(ble_tx_char, self._reply)
+        except Exception as error:  # older firmware may not offer answers: sending still works
+            print(f"(No answers from the robot over Bluetooth: {error})")
+
+    def _reply(self, _sender, data):
+        text = bytes(data).decode(errors="replace").strip()
+        if text and DEBUG:
+            print("<-", text)
+
+    # The firmware glues BLE packets back into one command, but waits only 10 ms (SERIAL_TIMEOUT) for the next
+    # packet. Windows sends a packet only every ~15-30 ms, so a long "i ..." command (3 packets of 20 bytes) gets
+    # cut off and the robot ignores it. So: every command is sent as ONE packet, with a pause in between, and an
+    # "i" command is split into small "i joint angle ..." commands with only the joints that changed.
+    # The write waits for the robot's confirmation; the extra gap only has to cover the firmware's 10 ms.
+    PACKET_GAP = 0.02  # seconds between packets, so the robot has handled one before the next arrives
 
     async def send(self, text):
+        parts = text.split()
+        if parts and parts[0] == "i" and len(parts) > 3:
+            last = getattr(self, "last_angles", {})
+            changed = [(j, a) for j, a in zip(parts[1::2], parts[2::2]) if last.get(j) != a]
+            piece = []
+            for joint, angle in changed:
+                if piece and len(" ".join(["i"] + piece + [joint, angle])) + 1 > self.chunk:
+                    await self._send_angles(piece)
+                    piece = []
+                piece += [joint, angle]
+            if piece:
+                await self._send_angles(piece)
+        else:
+            await self._send_packet(text)
+
+    async def _send_angles(self, piece):
+        # Remember the angles only once the robot has them. After a failed send we forget everything,
+        # so the next update sends all joints again (also covers a robot that restarted).
+        if await self._send_packet(" ".join(["i"] + piece)):
+            self.last_angles.update(zip(piece[0::2], piece[1::2]))
+        else:
+            self.last_angles = {}
+
+    async def _send_packet(self, text):
+        """Send one command; True if the robot confirmed it."""
+        if DEBUG:
+            print("->", text)
         data = (text + "\n").encode()
         for start in range(0, len(data), self.chunk):
-            await self.client.write_gatt_char(
-                ble_rx_char, data[start:start + self.chunk], response=False
-            )
+            try:
+                await asyncio.wait_for(self.client.write_gatt_char(
+                    ble_rx_char, data[start:start + self.chunk], response=True
+                ), timeout=2)
+            except asyncio.TimeoutError:
+                print(f"Bluetooth: sending '{text}' got stuck (robot not listening?)")
+                return False
+            except Exception as error:
+                print(f"Bluetooth: sending '{text}' failed: {error}")
+                return False
+        await asyncio.sleep(self.PACKET_GAP)
+        return True
 
 
 class StudioRobot:
@@ -516,6 +574,15 @@ async def broadcast(game):
             pass
 
 
+async def toast(game, sockets, text):
+    """A short message on these phones."""
+    for ws in list(sockets):
+        try:
+            await ws.send_str(json.dumps({"type": "toast", "text": text}))
+        except ConnectionError:
+            pass
+
+
 async def websocket(request):
     game = request.app["game"]
     ws = web.WebSocketResponse(heartbeat=10)
@@ -542,21 +609,20 @@ async def websocket(request):
                     game.changed.set()
             elif data.get("type") == "bite" and role:
                 if game.press_bite(ws, role, bool(data.get("pressed")), lambda: broadcast(game)):
-                    print("Both players hit BITE: head sweep!")
-            elif data.get("type") == "colour" and role and game.colour_buttons:
-                rgb = data.get("rgb")
-                if rgb is None or (isinstance(rgb, list) and len(rgb) == 3):
-                    game.camera_colour(rgb)  # a test button acts like the camera...
-                    if rgb is None:          # ...and "off" turns the chameleon colour off
-                        game.camouflaged = False
-                        game.set_colour(None)
-                    else:                    # ...plus a player tapping camouflage right away
-                        game.recognize()
-                    print(f"Test button colour: {rgb or 'off'}")
+                    print("Both players hit BITE: tongue out!")
             elif data.get("type") == "recognize" and role:
-                if game.recognize() is None:
-                    print("Camouflage: no colour from the camera (is the ESP32 camera on, on the same hotspot?)")
-                    await ws.send_str(json.dumps({"type": "toast", "text": "No camera colour yet"}))
+                if not game.press_recognize(role):
+                    await toast(game, [ws], "Waiting for your partner to press RECOGNIZE")
+                    await toast(game, game.players[PARTNER[role]], "Your partner pressed RECOGNIZE: press it too!")
+                else:
+                    both = game.players[role] | game.players[PARTNER[role]]
+                    await toast(game, both, "Both pressed RECOGNIZE: taking a photo...")
+                    await broadcast(game)
+                    rgb = await game.recognize()
+                    print(f"RECOGNIZE: chameleon takes the camera colour {rgb}" if rgb else
+                          "RECOGNIZE: no colour from the camera (is the ESP32 camera on, on the same hotspot?)")
+                    if rgb is None:
+                        await toast(game, both, "No colour from the camera")
             elif data.get("type") == "reset":
                 game.reset()
             # Kameleon GO! round (horizontal page)
@@ -586,18 +652,20 @@ async def websocket(request):
 
 async def api_colour(request):
     """The camera program sends the colour it sees here, as JSON: {"rgb": [r, g, b]} (0-255),
-    or {"rgb": null} when it sees no colour. Send it as often as you like: the server only
-    remembers it. The chameleon takes it when a player taps camouflage."""
+    or {"rgb": null} when it sees no colour. Send it as often as you like (at least every few seconds):
+    the server only remembers it. The chameleon takes it when a player presses RECOGNIZE."""
     game = request.app["game"]
     try:
         rgb = (await request.json()).get("rgb")
         if rgb is not None and not (isinstance(rgb, list) and len(rgb) == 3):
             raise ValueError
+        camera_was_on = game.camera_on()
         game.camera_colour(rgb)
     except (ValueError, TypeError, AttributeError):
         return web.json_response({"ok": False, "error": 'send JSON like {"rgb": [255, 0, 0]} or {"rgb": null}'},
                                  status=400)
-    await broadcast(game)
+    if not camera_was_on:
+        await broadcast(game)  # the phones show that the camera is there, so RECOGNIZE can be used
     return web.json_response({"ok": True, "seen": game.seen, "colour": game.colour, "camouflaged": game.camouflaged})
 
 
@@ -685,12 +753,18 @@ async def main():
     link.add_argument("--ble", nargs="?", const="", metavar="NAME", help="connect over Bluetooth (optionally part of the robot's name)")
     link.add_argument("--studio", nargs="?", const="http://127.0.0.1:8765", metavar="URL", help="drive the simulated Bittle in Bittle Studio")
     link.add_argument("--dry-run", action="store_true", help="no robot, print the commands")
+    parser.add_argument("--camera", metavar="URL", action="append",
+                        help="address of the ESP32 camera, e.g. http://192.168.236.211 "
+                             "(default: this laptop's network, ending in .211)")
+    parser.add_argument("--no-camera", action="store_true",
+                        help="don't use the ESP32 camera (e.g. when webcam_to_leds.py --server sends the colour)")
     parser.add_argument("--port", type=int, default=8080, help="web server port (default 8080)")
     parser.add_argument("--legs", choices=sorted(LEG_STYLES), default="simple",
                         help="how the knees move: simple (default) or natural (experiment, see README)")
-    parser.add_argument("--colour-buttons", action="store_true",
-                        help="show test colour buttons on the phones, that act like the camera (for testing without a camera)")
+    parser.add_argument("--debug", action="store_true", help="print every command sent to the robot and its answers")
     args = parser.parse_args()
+    global DEBUG
+    DEBUG = args.debug
 
     if args.serial:
         robot = SerialRobot(args.serial)
@@ -701,11 +775,13 @@ async def main():
     else:
         robot = DryRunRobot()
 
-    game = Game(legs=args.legs, colour_buttons=args.colour_buttons)
+    game = Game(legs=args.legs)
     print(f"Leg movement: {args.legs}")
-    print(f"Camera: send the colour to http://localhost:{args.port}/api/colour (see README)")
-    if args.colour_buttons:
-        print("Test colour buttons are on: tapping a colour on a phone acts like the camera.")
+    if not args.no_camera:
+        # one photo per RECOGNIZE (both players); one test photo now, so you see whether it's found.
+        # Keep a reference to the task, so it isn't cleaned up before it's done.
+        game.still_camera = StillCamera(args.camera or default_urls(local_ips()))
+        game.camera_task = asyncio.create_task(game.still_camera.check())
     runner = web.AppRunner(make_app(game))
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", args.port).start()

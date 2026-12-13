@@ -18,7 +18,6 @@ import server  # noqa: E402
 
 # Servo limits of the Bittle legs, from angleLimit in software/arduino/src/OpenCat.h (BITTLE).
 SERVO_LIMITS = {
-    0: (-120, 120),                                                    # head
     8: (-200, 80), 9: (-200, 80), 10: (-80, 200), 11: (-80, 200),     # shoulders
     12: (-80, 200), 13: (-80, 200), 14: (-80, 200), 15: (-80, 200),   # knees
 }
@@ -141,25 +140,21 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         status = await self.bite(front)
         self.assertEqual(status["bite"]["pressed"], ["front"])
         self.assertFalse(status["bite"]["active"])
-        self.assertFalse(self.game.head_used)
-        self.assertEqual(self.game.command().split()[1], "8")  # no head in the command yet
+        self.assertNotIn(server.TONGUE_COMMAND, self.game.pending)
 
-    async def test_bite_together_sweeps_the_head(self):
-        quick = [(0, 0.0), (-120, 0.1), (120, 0.2), (0, 0.3)]
+    async def test_bite_together_shoots_the_tongue_not_the_head(self):
         self.game.camouflaged = True
-        with mock.patch.object(server, "HEAD_SPIN", quick), mock.patch.object(server, "BITE_COOLDOWN_S", 0.1):
+        with mock.patch.object(server, "TONGUE_S", 0.2), mock.patch.object(server, "BITE_COOLDOWN_S", 0.1):
             front, back = await self.join("front"), await self.join("back")
             await self.bite(front)
-            await self.bite(back)
-            self.assertTrue(self.game.spinning)
-            self.assertEqual(self.game.pending, server.BITE_EXTRA_COMMANDS)
-            self.assertEqual(self.game.command().split()[1], str(server.HEAD_JOINT))
-            # pressing again during the sweep does not start a second one
+            status = await self.bite(back)
+            self.assertTrue(status["bite"]["active"])
+            self.assertEqual(self.game.pending, server.BITE_EXTRA_COMMANDS + ["y flick"])  # the tongue servo command
+            self.assertNotIn(" 0 ", " " + self.game.command() + " ")  # the head (joint 0) is never moved
+            # pressing again while the tongue is out does not start a second one
             self.assertFalse(self.game.press_bite(object(), "front", True, self._noop))
-            await asyncio.sleep(0.5)
-            self.assertFalse(self.game.spinning)
-            self.assertEqual(self.game.head, 0)
-            self.assertEqual(self.game.command().split()[1:3], [str(server.HEAD_JOINT), "0"])
+            await asyncio.sleep(0.3)
+            self.assertFalse(self.game.biting)
 
     async def test_partner_tapping_shortly_after_also_counts(self):
         self.game.camouflaged = True
@@ -167,66 +162,142 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         await self.bite(front)
         await self.bite(front, pressed=False)  # a quick tap...
         await self.bite(back)                  # ...and the partner taps right after
-        self.assertTrue(self.game.spinning)
+        self.assertTrue(self.game.biting)
 
-    # ---------------- camera colour and camouflage ----------------
+    # ---------------- camera colour and RECOGNIZE ----------------
     async def camera(self, rgb):
         response = await self.client.post("/api/colour", json={"rgb": rgb})
         self.assertEqual(response.status, 200)
         return await response.json()
 
-    async def test_bite_is_locked_until_camouflaged(self):
-        front, back = await self.join("front"), await self.join("back")
-        await self.bite(front)
-        status = await self.bite(back)
-        self.assertFalse(self.game.spinning)  # both pressed, but no colour from the camera yet
-        self.assertEqual(status["camouflage"], {"done": False, "camera": False, "needed": True})
-
     async def recognize(self, ws):
         await ws.send_str(json.dumps({"type": "recognize"}))
-        return await self.latest_status(ws)
+        msgs = []
+        while True:
+            try:
+                msgs.append(await asyncio.wait_for(ws.receive_json(), timeout=0.2))
+            except asyncio.TimeoutError:
+                return msgs
 
-    async def test_camera_colour_is_only_remembered_until_camouflage_is_tapped(self):
-        front = await self.join("front")
+    async def test_bite_is_locked_until_recognize(self):
+        front, back = await self.join("front"), await self.join("back")
+        await self.camera([255, 0, 0])  # the camera sees a colour, but nobody pressed RECOGNIZE
+        await self.bite(front)
+        status = await self.bite(back)
+        self.assertFalse(self.game.biting)
+        self.assertEqual({k: status["camouflage"][k] for k in ("done", "camera", "needed")},
+                         {"done": False, "camera": True, "needed": True})
+
+    async def test_camera_colour_alone_changes_nothing(self):
         reply = await self.camera([255, 110.4, 300])
         self.assertEqual(reply["seen"], [255, 110, 255])  # rounded and kept within 0-255
         self.assertFalse(reply["camouflaged"])
-        self.assertIsNone(self.game.colour)                # nobody tapped camouflage: LEDs unchanged
+        self.assertIsNone(self.game.colour)
         self.assertEqual(self.game.pending, [])
-        status = await self.recognize(front)               # a player taps camouflage
+
+    async def recognize_both(self, first, second):
+        await self.recognize(first)
+        return await self.recognize(second)
+
+    async def test_recognize_takes_the_camera_colour(self):
+        front, back = await self.join("front"), await self.join("back")
+        await self.camera([0, 0, 255])
+        await self.camera([0, 200, 0])              # the camera now sees green
+        msgs = await self.recognize_both(front, back)
         self.assertTrue(self.game.camouflaged)
-        self.assertEqual(self.game.pending, ["v 255 110 255"])
-        self.assertEqual(status["colour"], [255, 110, 255])
+        self.assertEqual(self.game.colour, [0, 200, 0])
+        self.assertEqual(self.game.pending, ["v 0 200 0"])  # the LEDs on the Bittle
+        status = [m for m in msgs if m["type"] == "status"][-1]
+        self.assertEqual(status["colour"], [0, 200, 0])
         self.assertTrue(status["camouflage"]["done"])
-        self.assertTrue(status["camouflage"]["camera"])
+        await self.camera([255, 0, 0])              # the camera sees something else...
+        self.assertEqual(self.game.colour, [0, 200, 0])  # ...but the chameleon waits for the next RECOGNIZE
+        await self.recognize_both(back, front)
+        self.assertEqual(self.game.pending, ["v 255 0 0"])  # only the newest colour goes to the robot
 
-    async def test_camouflage_takes_the_newest_colour(self):
-        front = await self.join("front")
-        await self.camera([255, 0, 0])
-        await self.recognize(front)
-        await self.camera([0, 0, 255])                     # the chameleon walked onto blue
-        self.assertTrue(self.game.camouflaged)             # stays camouflaged until tapped again
-        self.assertEqual(self.game.colour, [255, 0, 0])
-        await self.recognize(front)
-        self.assertEqual(self.game.colour, [0, 0, 255])
-        self.assertEqual(self.game.pending, ["v 0 0 255"])  # only the newest colour goes to the robot
-
-    async def test_camouflage_without_a_camera_colour(self):
-        front = await self.join("front")
-        await front.send_str(json.dumps({"type": "recognize"}))
-        reply = await asyncio.wait_for(front.receive_json(), timeout=2)
-        self.assertEqual(reply["type"], "toast")            # no camera yet: nothing happens, the phone is told
-        await self.latest_status(front)
-        self.assertFalse(self.game.camouflaged)
-        await self.camera(None)                            # the camera is on but sees no colour
-        await self.recognize(front)
+    async def test_recognize_alone_waits_for_the_partner(self):
+        front, back = await self.join("front"), await self.join("back")
+        await self.camera([0, 200, 0])
+        msgs = await self.recognize(front)
+        self.assertIn("Waiting for your partner to press RECOGNIZE", [m.get("text") for m in msgs])
+        partner = []
+        while True:
+            try:
+                partner.append(await asyncio.wait_for(back.receive_json(), timeout=0.2))
+            except asyncio.TimeoutError:
+                break
+        self.assertIn("Your partner pressed RECOGNIZE: press it too!", [m.get("text") for m in partner])
+        self.assertEqual([m for m in msgs if m["type"] == "status"][-1]["camouflage"]["waiting"], ["front"])
         self.assertFalse(self.game.camouflaged)
         self.assertIsNone(self.game.colour)
-        with mock.patch.object(server, "CAMERA_TIMEOUT_S", 0.05):
-            await self.camera([255, 0, 0])
-            await asyncio.sleep(0.1)                       # the camera stopped sending
-            await self.recognize(front)
-            self.assertFalse(self.game.camouflaged)
+
+    async def test_recognize_presses_too_far_apart(self):
+        front, back = await self.join("front"), await self.join("back")
+        await self.camera([0, 200, 0])
+        await self.recognize(front)
+        self.game.recognize_time["front"] -= server.RECOGNIZE_WINDOW_S + 1  # the partner was too late
+        await self.recognize(back)
+        self.assertFalse(self.game.camouflaged)
+
+    async def test_recognize_takes_one_photo_from_the_esp32_camera(self):
+        class FakeStillCamera:
+            photos = 0
+
+            def ready(self):
+                return True
+
+            async def still(self):
+                FakeStillCamera.photos += 1
+                return [10, 20, 230]
+
+        self.game.still_camera = FakeStillCamera()
+        front, back = await self.join("front"), await self.join("back")
+        self.assertTrue(self.game.camera_on())  # RECOGNIZE is not grey, without taking a photo
+        await self.recognize(front)
+        self.assertEqual(FakeStillCamera.photos, 0)  # no photo until both pressed
+        await self.recognize(back)
+        self.assertEqual(FakeStillCamera.photos, 1)  # exactly one photo
+        self.assertEqual(self.game.colour, [10, 20, 230])
+        self.assertTrue(self.game.camouflaged)
+
+    async def test_recognize_when_the_esp32_camera_is_away(self):
+        class DeadCamera:
+            def ready(self):
+                return True
+
+            async def still(self):
+                raise OSError("not reachable")
+
+        self.game.still_camera = DeadCamera()
+        front, back = await self.join("front"), await self.join("back")
+        await self.recognize(front)
+        msgs = await self.recognize(back)
+        self.assertIn("No colour from the camera", [m.get("text") for m in msgs])
+        self.assertFalse(self.game.camouflaged)
+
+    async def test_recognize_without_camera(self):
+        front, back = await self.join("front"), await self.join("back")
+        await self.recognize(front)
+        msgs = await self.recognize(back)
+        self.assertIn("toast", [m["type"] for m in msgs])  # the phone says there is no camera colour
+        self.assertFalse(self.game.camouflaged)
+        self.assertEqual(self.game.pending, [])
+
+    async def test_recognize_with_an_old_camera_colour(self):
+        front = await self.join("front")
+        await self.camera([255, 0, 0])
+        self.game.seen_at -= server.CAMERA_TIMEOUT_S + 1  # the camera program stopped
+        await self.recognize_both(front, await self.join("back"))
+        self.assertFalse(self.game.camouflaged)
+
+    async def test_recognize_needs_a_role(self):
+        await self.camera([255, 0, 0])
+        ws = await self.client.ws_connect("/ws")
+        await self.receive_status(ws)
+        await ws.send_str(json.dumps({"type": "recognize"}))
+        await asyncio.sleep(0.2)
+        self.assertIsNone(self.game.colour)
+        await ws.close()
 
     async def test_camera_rejects_wrong_input(self):
         for body in ({"rgb": [1, 2]}, {"rgb": "red"}, {"rgb": ["a", 0, 0]}, ["no", "dict"]):
@@ -237,40 +308,15 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 400)
         self.assertIsNone(self.game.seen)
 
-    async def test_test_buttons_are_off_by_default(self):
-        diag1 = await self.join("diag1")
-        await diag1.send_str(json.dumps({"type": "colour", "rgb": [255, 0, 0]}))
-        status = await self.latest_status(diag1)
-        self.assertEqual(status["palette"], [])  # the phones hide the buttons
-        self.assertIsNone(self.game.seen)        # and the server ignores them
-
-    async def test_test_buttons_act_like_the_camera(self):
-        self.game.colour_buttons = True
-        diag1 = await self.join("diag1")
-        await diag1.send_str(json.dumps({"type": "colour", "rgb": [0, 0, 255]}))
-        status = await self.latest_status(diag1)
-        self.assertEqual(status["palette"], server.CHAMELEON_COLOURS)
-        self.assertTrue(status["camouflage"]["done"])      # like the camera plus a tap on camouflage
-        self.assertEqual(self.game.colour, [0, 0, 255])
-        await diag1.send_str(json.dumps({"type": "colour", "rgb": None}))
-        await self.latest_status(diag1)
-        self.assertFalse(self.game.camouflaged)             # "off" turns the colour off again
-        self.assertEqual(self.game.pending, ["v off"])
-
-    async def test_colour_buttons_need_a_role(self):
-        self.game.colour_buttons = True
-        ws = await self.client.ws_connect("/ws")
-        await self.receive_status(ws)
-        await ws.send_str(json.dumps({"type": "colour", "rgb": [255, 0, 0]}))
-        await asyncio.sleep(0.2)  # no status comes back: phones without a role aren't sent updates
-        self.assertIsNone(self.game.seen)
-        await ws.close()
-
-    async def test_both_pages_handle_the_colour(self):
-        page = await (await self.client.get("/")).text()
-        self.assertIn('id="colours"', page)
-        self.assertIn("type:'colour'", page)
-        self.assertIn("msg.palette", page)  # the test buttons come from the server, not a copy
+    async def test_both_pages_have_recognize_and_no_colour_dots(self):
+        for path in ("/", "/horizontal"):
+            with self.subTest(page=path):
+                page = await (await self.client.get(path)).text()
+                button = 'id="recognize"' if path == "/" else 'id="camoBtn"'  # game page: "camouflage"
+                self.assertIn(button, page)
+                self.assertIn("type:'recognize'", page)
+                self.assertNotIn("swatch", page)
+                self.assertNotIn("palette", page)
         horizontal = await (await self.client.get("/horizontal")).text()
         self.assertIn("msg.colour", horizontal)      # the game page has no test buttons, but shows the colour
         self.assertNotIn('id="colours"', horizontal)
@@ -345,11 +391,6 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.game.split)
         self.assertEqual(self.game.seats, {})
 
-    def test_test_colours_are_valid(self):
-        for c in server.CHAMELEON_COLOURS:
-            self.assertEqual(len(c["rgb"]), 3)
-            self.assertTrue(all(0 <= v <= 255 for v in c["rgb"]))
-
     @staticmethod
     async def _noop():
         pass
@@ -383,22 +424,44 @@ class LegAnglesTest(unittest.TestCase):
     def test_default_is_simple(self):
         self.assertIs(server.Game().leg_angles, server.leg_angles)
 
-    def test_head_sweep_uses_the_whole_range_and_ends_in_the_middle(self):
-        end = server.HEAD_SPIN[-1][1]
-        angles = [server.head_angle_at(end * i / 200) for i in range(201)]
-        self.assertEqual(min(angles), server.HEAD_LIMITS[0])
-        self.assertEqual(max(angles), server.HEAD_LIMITS[1])
-        self.assertEqual(angles[0], 0)
-        self.assertEqual(angles[-1], 0)
+    def test_the_head_is_not_in_the_leg_command(self):
+        joints = server.Game().command().split()[1::2]
+        self.assertNotIn("0", joints)
 
-    def test_head_stays_within_its_servo_limits(self):
-        game = server.Game()
-        game.head_used = True
-        for head in (-500, -120, 0, 120, 500):
-            game.head = head
-            angle = int(game.command().split()[2])
-            low, high = SERVO_LIMITS[0]
-            self.assertTrue(low <= angle <= high, f"{angle} outside {low}..{high}")
+
+class BleSendTest(unittest.IsolatedAsyncioTestCase):
+    """BleRobot only remembers joint angles the robot confirmed (no Bluetooth needed: packets are faked)."""
+
+    def make_robot(self, results):
+        robot = server.BleRobot("")
+        robot.chunk = 20
+        robot.last_angles = {}
+        robot.sent = []
+
+        async def fake_packet(text):
+            robot.sent.append(text)
+            return results.pop(0)
+
+        robot._send_packet = fake_packet
+        return robot
+
+    async def test_unchanged_joints_are_skipped(self):
+        robot = self.make_robot([True, True])
+        await robot.send("i 8 10 9 20")
+        await robot.send("i 8 10 9 25")
+        self.assertEqual(robot.sent, ["i 8 10 9 20", "i 9 25"])
+
+    async def test_lost_packet_is_sent_again(self):
+        robot = self.make_robot([False, True])
+        await robot.send("i 8 10 9 20")  # the robot never got this one
+        await robot.send("i 8 10 9 20")  # same angles: must be sent again
+        self.assertEqual(robot.sent, ["i 8 10 9 20", "i 8 10 9 20"])
+
+    async def test_packets_stay_within_20_bytes(self):
+        robot = self.make_robot([True] * 10)
+        await robot.send("i 8 -100 9 -100 10 100 11 100 12 100 13 100 14 100 15 100")
+        self.assertTrue(all(len(p) + 1 <= 20 for p in robot.sent), robot.sent)
+        self.assertEqual(len(robot.last_angles), 8)
 
 
 if __name__ == "__main__":

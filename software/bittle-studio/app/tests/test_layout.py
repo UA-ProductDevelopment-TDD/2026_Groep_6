@@ -1,5 +1,6 @@
 """Checks for the repository layout, fixed asset URLs and the saved-motions pack folder."""
 import json
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 import engine
 import packs
 import server
+import skills
 
 BUTTON = {'name': 'Greet', 'color': 'blue', 'steps': [{'kind': 'command', 'command': 'khi', 'wait_ms': 1000}, {'kind': 'motion', 'motion_id': 'm1', 'wait_ms': 0}]}
 SKILL = {'id': 'm1', 'name': 'Wave', 'type': 'behavior', 'signature': 'abc', 'skill': [-1, 0, 0, 1, 5, 200, -128]}
@@ -171,6 +173,32 @@ class SimulatedSkillTest(unittest.TestCase):
             # A direct joint command takes over from the running gait.
             c.post('/api/command', json={'action': 'pose', 'pose': {'neck-joint': 10}})
             self.assertIsNone(s.skill)
+        finally:
+            c.post('/api/command', json={'action': 'reset'})
+            with s.lock:
+                s.running = False
+                s.load_robot(s.xml, s.directory)
+
+    def test_chameleon_walk(self):
+        # The chameleon walk (kchmF / L / R, the standard gait) walks forward slowly and stays upright.
+        c, s = self.c, server.sim
+        plan = skills.plan('kchmF', s.mapping)
+        self.assertEqual(len(plan['segments']), 125)                  # ease-in + 124 frames
+        self.assertAlmostEqual(plan['segments'][1][0], .04)            # twice as slow as other gaits (firmware extra delay)
+        self.assertIsNotNone(skills.plan('kchmR', s.mapping))         # right turn is the mirrored left turn
+        c.post('/api/command', json={'action': 'reset'})
+        c.post('/api/skill', json={'command': 'kbalance'}); self.settle(.6)
+        with s.lock:
+            s.running = True
+            for j in s.joints:
+                j['velocity'] = 10.
+        try:
+            start = server.p.getBasePositionAndOrientation(s.robot, physicsClientId=s.client)[0]
+            c.post('/api/skill', json={'command': 'kchmF'}); self.settle(10)
+            pos, quat = server.p.getBasePositionAndOrientation(s.robot, physicsClientId=s.client)
+            roll, pitch, _ = server.p.getEulerFromQuaternion(quat)
+            self.assertGreater(pos[1] - start[1], .1)                   # forward, about 2 cm/s
+            self.assertLess(max(abs(roll), abs(pitch)), math.radians(30))  # upright
         finally:
             c.post('/api/command', json={'action': 'reset'})
             with s.lock:

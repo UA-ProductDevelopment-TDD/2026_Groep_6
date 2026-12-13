@@ -72,7 +72,14 @@ void beep(float note, float duration = 50, int pause = 0, byte repeat = 1) {
   if (soundState) {
     for (byte r = 0; r < repeat; r++) {
       if (note > 0) {
+#ifdef CHAMELEON_TONGUE
+        // Beeper switched off. The ESP32 has 4 PWM timers: the Petoi servos (240 Hz) use 3 and the tongue SG90
+        // (50 Hz) the 4th, so tone() finds no free timer and the firmware halts ("All PWM timers allocated").
+        // We stay silent for the same time, so melodies and gestures keep their timing.
+        delay(duration);
+#else
         tone(BUZZER, BASE_PITCH * pow(1.05946, note), duration, buzzerVolume / amplifierFactor);
+#endif
       } else {
         delay(duration);
       }

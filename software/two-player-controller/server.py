@@ -17,6 +17,7 @@ The landscape game Kameleon GO! (start, choose, 5-minute round, end) is at /hori
 import argparse
 import asyncio
 import json
+import re
 import socket
 import threading
 import urllib.request
@@ -555,7 +556,7 @@ async def websocket(request):
             elif data.get("type") == "recognize" and role:
                 if game.recognize() is None:
                     print("Camouflage: no colour from the camera (is the ESP32 camera on, on the same hotspot?)")
-                    await ws.send_str(json.dumps({"type": "toast", "text": "Nog geen kleur van de camera"}))
+                    await ws.send_str(json.dumps({"type": "toast", "text": "No camera colour yet"}))
             elif data.get("type") == "reset":
                 game.reset()
             # Kameleon GO! round (horizontal page)
@@ -608,8 +609,19 @@ async def index(request):
     return web.FileResponse(STATIC / "index.html", headers=NO_CACHE)
 
 
+def with_picture_versions(html):
+    """Adds the time a picture last changed to its address: /img/coin.png -> /img/coin.png?v=1765614000.
+    iPhones keep pictures in their memory even when told not to; a changed picture then has a new address,
+    so the phone has to fetch it. The server ignores the ?v= part."""
+    def versioned(match):
+        file = STATIC / "img" / match.group(1)
+        return f"{match.group(0)}?v={int(file.stat().st_mtime)}" if file.exists() else match.group(0)
+    return re.sub(r"/img/([\w.-]+\.png)", versioned, html)
+
+
 async def horizontal(request):
-    return web.FileResponse(STATIC / "horizontal.html", headers=NO_CACHE)
+    html = with_picture_versions((STATIC / "horizontal.html").read_text(encoding="utf-8"))
+    return web.Response(text=html, content_type="text/html", headers=NO_CACHE)
 
 
 # These make /horizontal installable as an app on the phone's home screen (see README).
@@ -622,10 +634,19 @@ async def service_worker(request):
     return web.FileResponse(STATIC / "sw.js", headers={"Content-Type": "text/javascript", "Cache-Control": "no-cache"})
 
 
+async def no_cache_files(request, response):
+    """The pictures and icons are never cached either: when one changes (a new word on a button, say), phones
+    show it after a reload. no-cache still lets a phone keep its copy; it only asks the laptop whether the
+    file changed (that answer is tiny), so nothing is downloaded twice."""
+    if request.path.startswith(("/img/", "/icons/")):
+        response.headers["Cache-Control"] = "no-cache"
+
+
 def make_app(game):
     """The web app: the phone pages on / and /horizontal, the game on /ws. Used by main() and the tests."""
     app = web.Application()
     app["game"] = game
+    app.on_response_prepare.append(no_cache_files)
     game.on_change = lambda: broadcast(game)  # so the round timer can tell the phones
     app.router.add_get("/", index)
     app.router.add_post("/api/colour", api_colour)

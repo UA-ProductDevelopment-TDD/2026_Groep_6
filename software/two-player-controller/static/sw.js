@@ -2,7 +2,7 @@
 // The game needs the laptop anyway, so it always fetches fresh from the network.
 // Only when the laptop can't be reached does it show the last saved page,
 // which then keeps retrying the connection by itself.
-const CACHE = 'kameleon-go-v30';
+const CACHE = 'kameleon-go-v33';
 const SHELL = ['/horizontal', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', event => {
@@ -21,7 +21,7 @@ self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET' || new URL(req.url).pathname === '/ws') return;
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })      // always ask the laptop, never use an old copy from the browser
       .then(res => {
         const copy = res.clone();
         caches.open(CACHE).then(cache => cache.put(req, copy));

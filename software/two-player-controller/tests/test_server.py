@@ -76,12 +76,17 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         page = await response.text()
         self.assertIn("Kameleon GO!", page)
-        for screen in ('id="start"', 'id="choose"', 'id="play"', 'id="end"', ">TONG<", "START</button>", ">EINDE<"):
+        for screen in ('id="start"', 'id="choose"', 'id="play"', 'id="end"', ">BITE<", "START</button>", ">END<"):
             self.assertIn(screen, page)
         self.assertIn('rel="manifest"', page)
         self.assertIn('class="ghost"', page)  # the walking guide: ghost knobs on the sliders
         self.assertIn("function guideSteps", page)
         self.assertIn("requestFullscreen", page)  # on a phone every tap asks for fullscreen until it is
+        self.assertEqual(response.headers.get("Cache-Control"), "no-cache")
+        self.assertRegex(page, r'src="/img/coin\.png\?v=\d+"')  # a changed picture gets a new address (iPhones)
+        picture = await self.client.get("/img/coin.png?v=1")  # pictures too, so a changed button shows after a reload
+        self.assertEqual(picture.status, 200)
+        self.assertEqual(picture.headers.get("Cache-Control"), "no-cache")
         response = await self.client.get("/manifest.webmanifest")
         self.assertEqual(response.status, 200)
         manifest = json.loads(await response.text())

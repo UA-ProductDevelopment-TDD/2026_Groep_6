@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="nl">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -38,6 +38,14 @@
        which cut off the top and bottom of the picture (browsers without dvh keep the line above) */
     width:min(100vw - 20px, (100dvh - 12px - var(--extra)) * var(--ratio), 1000px); }
   .art > svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+  /* .zoom: zoomed in so the picture's orange frame fills the screen up to 4px from the edges; what lies outside
+     the frame (leaves) may fall off the screen. Each screen gives in picture pixels: --pw the picture width,
+     --fw/--fh the frame size and --fx/--fy its centre. --s = screen pixels per picture pixel. */
+  .art.zoom { --s:min((100vw - 8px) / var(--fw), (100vh - 8px) / var(--fh), 1000px / var(--pw));
+    position:absolute; width:calc(var(--pw) * var(--s));
+    left:calc(50% - var(--fx) * var(--s)); top:calc(50% - var(--fy) * var(--s)); }
+  @supports (height:100dvh) {   /* dvh: only the part you see, without Safari's bars */
+    .art.zoom { --s:min((100vw - 8px) / var(--fw), (100dvh - 8px) / var(--fh), 1000px / var(--pw)); } }
   /* invisible touch areas (the sliders) */
   .hit { position:absolute; background:none; border:0; padding:0; color:transparent; font-size:0; touch-action:none; }
   /* real buttons: the button cut from the design, lying on a shadow; pressed it sinks in and the shadow gets small.
@@ -66,7 +74,7 @@
   .chip i { width:13px; height:13px; border-radius:50%; display:inline-block; box-shadow:0 0 0 2px rgba(255,255,255,.5); }
 
   /* 1. start */
-  #start .art { --ratio:586/284; }
+  #start .art { --ratio:586/284; --pw:586; --fw:567; --fh:263; --fx:293.5; --fy:141.5; }   /* frame x 10..577, y 10..273 */
   #startBtn { left:35.84%; top:61.97%; width:28.67%; height:26.76%; }
   #tailTip { position:absolute; left:56.31%; top:59.86%; width:12.63%; height:6.34%; pointer-events:none; }   /* picture (330,170) 74x18 */
   #startMsg { fill:#fffbe9; font-family:var(--font); font-weight:700; text-anchor:middle; font-size:14px;
@@ -84,13 +92,7 @@
 
   /* 3. play */
   #play { --extra:0px; }
-  #play .art { --ratio:598/302; }
-  /* Zoomed in: the orange frame (picture x 30..570, y 34..288, centre 300, 161) fills the screen up to 4px from
-     the edges; the leaves outside it may fall off the screen. --s = screen pixels per picture pixel. */
-  #play .art { --s:min((100vw - 8px) / 540, (100vh - 8px) / 254, 1.672px);
-    position:absolute; width:calc(598 * var(--s)); left:calc(50% - 300 * var(--s)); top:calc(50% - 161 * var(--s)); }
-  @supports (height:100dvh) {   /* dvh: only the part you see, without Safari's bars */
-    #play .art { --s:min((100vw - 8px) / 540, (100dvh - 8px) / 254, 1.672px); } }
+  #play .art { --ratio:598/302; --pw:598; --fw:540; --fh:254; --fx:300; --fy:161; }   /* frame x 30..570, y 34..288 */
   .rail { position:absolute; top:22%; height:68%; width:13%; }
   .rail[data-slot="0"] { left:8.6%; } .rail[data-slot="1"] { left:79.7%; }
   #bite { left:24.25%; top:17.88%; width:13.55%; height:26.49%; touch-action:none; }
@@ -149,7 +151,7 @@
 </head>
 <body>
 
-<div id="rotate"><div class="phone"></div>Draai je telefoon<span style="font-weight:400">Kameleon GO! speel je liggend.</span></div>
+<div id="rotate"><div class="phone"></div>Turn your phone<span style="font-weight:400">Kameleon GO! is played in landscape.</span></div>
 
 <!-- shared drawing bits: the pink tongue tip and circle clips for the round pieces -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -166,8 +168,8 @@
 
 <!-- ======================= 1. start ======================= -->
 <section id="start" class="screen">
-  <div class="art">
-    <svg viewBox="0 0 586 284" aria-label="Kameleon op een tak">
+  <div class="art zoom">
+    <svg viewBox="0 0 586 284" aria-label="Chameleon on a branch">
       <image href="/img/start.png" width="586" height="284"/>
       <!-- the tongue: the mouth (the smile line) opens a little at the front, and the tongue slides out of it.
            Inside the face the tongue is only seen through the open mouth (clip), outside the snout it is free. -->
@@ -232,7 +234,7 @@
 
 <!-- ======================= 3. play ======================= -->
 <section id="play" class="screen hidden">
-  <div class="art">
+  <div class="art zoom">
     <svg id="playArt" viewBox="0 0 598 302">
       <image href="/img/play-bg.png" width="598" height="302"/>
       <!-- leg names, made from the words in the design ("Left", "Right", "front", "back") -->
@@ -255,14 +257,14 @@
       <image class="knob" data-slot="0" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
       <image class="knob" data-slot="1" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
     </svg>
-    <div class="hit rail" data-slot="0" aria-label="poot 1"></div>
-    <div class="hit rail" data-slot="1" aria-label="poot 2"></div>
-    <button class="btn" id="bite" aria-label="TONG"><img src="/img/coin.png" alt="">TONG</button>
+    <div class="hit rail" data-slot="0" aria-label="leg 1"></div>
+    <div class="hit rail" data-slot="1" aria-label="leg 2"></div>
+    <button class="btn" id="bite" aria-label="BITE"><img src="/img/coin.png" alt="">BITE</button>
     <!-- over the word "camouflage" on the chameleon: takes the colour the camera sees -->
     <button class="btn" id="camoBtn">camouflage</button>
     <!-- inside the frame, under TONG: who holds TONG -->
     <div class="zone" id="zoneLeft">
-      <div class="lamp" id="lampMe"><i></i>jij</div>
+      <div class="lamp" id="lampMe"><i></i>you</div>
       <div class="lamp" id="lampThem"><i></i>partner</div>
     </div>
   </div>
@@ -270,10 +272,10 @@
 
 <!-- ======================= 4. end ======================= -->
 <section id="end" class="screen hidden">
-  <h1 class="sr">EINDE</h1>
+  <h1 class="sr">END</h1>
   <div class="art">
-    <svg viewBox="0 0 585 284" aria-label="De kameleon slaapt op zijn tak"><image href="/img/end.png" width="585" height="284"/></svg>
-    <button class="btn" id="again"><img src="/img/again.png" alt="">opnieuw</button>
+    <svg viewBox="0 0 585 284" aria-label="The chameleon sleeps on its branch"><image href="/img/end.png" width="585" height="284"/></svg>
+    <button class="btn" id="again"><img src="/img/again.png" alt="">again</button>
   </div>
 </section>
 
@@ -457,7 +459,7 @@ function render() {
     const waiting = !!me || full;
     $('startBtn').classList.toggle('hidden', !!me || asked || sweeping);
     $('startWait').setAttribute('visibility', waiting ? 'visible' : 'hidden');
-    $('startMsg').textContent = full ? 'Al 2 spelers' : 'Wachten op partner';
+    $('startMsg').textContent = full ? 'Already 2 players' : 'Waiting for partner';
     $('startMsg').classList.toggle('pulse', !full);
   }
   if (screen === 'choose') {
@@ -643,16 +645,16 @@ function renderPlay() {
   const partnerRole = SPLITS[round.split][2 - me];
   $('lampMe').classList.toggle('on', biteHeld);
   $('lampThem').classList.toggle('on', bite.pressed.includes(partnerRole));
-  $('lampThem').lastChild.textContent = players[partnerRole] ? 'partner' : 'weg…';
+  $('lampThem').lastChild.textContent = players[partnerRole] ? 'partner' : 'gone…';
   const locked = camouflage.needed && !camouflage.done;   // the tongue needs camouflage first
   $('bite').classList.toggle('locked', locked);
   $('bite').classList.toggle('cool', bite.cooldown && !bite.active && !locked);
   $('bite').classList.toggle('fire', bite.active);
-  $('bite').title = locked ? 'Eerst camoufleren: tik op camouflage' : 'Samen indrukken';
+  $('bite').title = locked ? 'Camouflage first: tap camouflage' : 'Press together';
   $('camoBtn').classList.toggle('ask', locked);
   $('camoBtn').classList.toggle('done', camouflage.done);
   $('camoBtn').style.setProperty('--camo', colour ? rgbCss(colour) : '#fff');
-  $('camoBtn').title = camouflage.camera ? 'Neem de kleur van de camera' : 'Nog geen kleur van de camera';
+  $('camoBtn').title = camouflage.camera ? 'Take the camera colour' : 'No camera colour yet';
   showChameleonColour(colour);
 }
 

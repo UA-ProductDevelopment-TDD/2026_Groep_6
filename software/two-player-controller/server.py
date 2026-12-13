@@ -600,12 +600,16 @@ async def api_colour(request):
     return web.json_response({"ok": True, "seen": game.seen, "colour": game.colour, "camouflaged": game.camouflaged})
 
 
+# The pages are never cached, so a phone always gets the newest version after a reload.
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+
 async def index(request):
-    return web.FileResponse(STATIC / "index.html")
+    return web.FileResponse(STATIC / "index.html", headers=NO_CACHE)
 
 
 async def horizontal(request):
-    return web.FileResponse(STATIC / "horizontal.html")
+    return web.FileResponse(STATIC / "horizontal.html", headers=NO_CACHE)
 
 
 # These make /horizontal installable as an app on the phone's home screen (see README).

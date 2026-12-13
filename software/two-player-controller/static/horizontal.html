@@ -33,7 +33,10 @@
 
   /* a picture from the design, as big as fits; --ratio is its width / height, --extra the room for a row below it */
   .art { position:relative; flex:none; aspect-ratio:var(--ratio);
-    width:min(100vw - 20px, (100vh - 12px - var(--extra)) * var(--ratio), 1000px); }
+    width:min(100vw - 20px, (100vh - 12px - var(--extra)) * var(--ratio), 1000px);
+    /* dvh = the height you really see: on an iPhone 100vh also counts the part under Safari's bars,
+       which cut off the top and bottom of the picture (browsers without dvh keep the line above) */
+    width:min(100vw - 20px, (100dvh - 12px - var(--extra)) * var(--ratio), 1000px); }
   .art > svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
   /* invisible touch areas (the sliders) */
   .hit { position:absolute; background:none; border:0; padding:0; color:transparent; font-size:0; touch-action:none; }
@@ -82,6 +85,12 @@
   /* 3. play */
   #play { --extra:0px; }
   #play .art { --ratio:598/302; }
+  /* Zoomed in: the orange frame (picture x 30..570, y 34..288, centre 300, 161) fills the screen up to 4px from
+     the edges; the leaves outside it may fall off the screen. --s = screen pixels per picture pixel. */
+  #play .art { --s:min((100vw - 8px) / 540, (100vh - 8px) / 254, 1.672px);
+    position:absolute; width:calc(598 * var(--s)); left:calc(50% - 300 * var(--s)); top:calc(50% - 161 * var(--s)); }
+  @supports (height:100dvh) {   /* dvh: only the part you see, without Safari's bars */
+    #play .art { --s:min((100vw - 8px) / 540, (100dvh - 8px) / 254, 1.672px); } }
   .rail { position:absolute; top:22%; height:68%; width:13%; }
   .rail[data-slot="0"] { left:8.6%; } .rail[data-slot="1"] { left:79.7%; }
   #bite { left:24.25%; top:17.88%; width:13.55%; height:26.49%; touch-action:none; }
@@ -498,7 +507,8 @@ async function goLandscape() {
 // asks again while the page is not fullscreen: after a reload, or after the player left fullscreen with "back".
 // Not needed when the page is installed as an app (that opens fullscreen by itself).
 const installed = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
-document.addEventListener('pointerup', () => {
+// (touchend too: some phone browsers only allow fullscreen after that one)
+for (const ev of ['pointerup', 'touchend']) document.addEventListener(ev, () => {
   if (installed || !matchMedia('(pointer: coarse)').matches) return;
   if (!(document.fullscreenElement || document.webkitFullscreenElement)) goLandscape();
 }, true);

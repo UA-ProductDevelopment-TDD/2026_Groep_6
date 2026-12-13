@@ -81,6 +81,7 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('rel="manifest"', page)
         self.assertIn('class="ghost"', page)  # the walking guide: ghost knobs on the sliders
         self.assertIn("function guideSteps", page)
+        self.assertIn("requestFullscreen", page)  # on a phone every tap asks for fullscreen until it is
         response = await self.client.get("/manifest.webmanifest")
         self.assertEqual(response.status, 200)
         manifest = json.loads(await response.text())

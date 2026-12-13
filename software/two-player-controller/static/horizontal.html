@@ -487,10 +487,21 @@ function startSweep() {
   }, 400);
 }
 async function goLandscape() {
-  // Android Chrome only locks orientation in fullscreen; iOS ignores both, the rotate hint covers it.
-  try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen(); } catch (e) {}
+  // Android Chrome only locks orientation in fullscreen; iPhones ignore both (there only "Add to Home Screen"
+  // hides the browser bars), the rotate hint covers it. webkit... is for older Samsung and Safari browsers.
+  const el = document.documentElement;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  try { if (!(document.fullscreenElement || document.webkitFullscreenElement) && req) await req.call(el); } catch (e) {}
   try { await screen.orientation.lock('landscape'); } catch (e) {}
 }
+// On a phone the browser bars should not show. Browsers only allow fullscreen right after a tap, so every tap
+// asks again while the page is not fullscreen: after a reload, or after the player left fullscreen with "back".
+// Not needed when the page is installed as an app (that opens fullscreen by itself).
+const installed = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+document.addEventListener('pointerup', () => {
+  if (installed || !matchMedia('(pointer: coarse)').matches) return;
+  if (!(document.fullscreenElement || document.webkitFullscreenElement)) goLandscape();
+}, true);
 
 // ---------------------------------------------------------------- 2. choose
 // The cards in the design show speler 1 in dark blue and speler 2 in light blue, the same as the server's SPLITS.

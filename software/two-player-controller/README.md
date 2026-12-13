@@ -77,6 +77,8 @@ The head only joins the `i` command after the first bite, so nothing changes for
 
 ### Install it as an app on the phone
 
+In the browser on a phone the page asks for **fullscreen** (no browser bars) and landscape at the first tap, and again at every tap while it is not fullscreen (after a reload, or after "back" left fullscreen). This works on Android (Chrome, Samsung Internet). iPhones don't allow it in Safari: there, install the page as an app (below) to hide the bars.
+
 `/horizontal` can be put on the home screen as an app: chameleon icon, fullscreen, and (on Android) locked to landscape. The laptop server must still be running.
 
 - **Android (Chrome):** Chrome only installs apps from secure sites, and the laptop is plain `http://`. So first open `chrome://flags`, search **Insecure origins treated as secure**, type the laptop address (e.g. `http://192.168.43.127:8080`, without `/horizontal`), set it to **Enabled** and tap **Relaunch**. Then open `/horizontal`, tap **⋮** > **Add to home screen** > **Install** (not "Create shortcut").

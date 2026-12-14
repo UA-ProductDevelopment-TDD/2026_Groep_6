@@ -89,6 +89,17 @@ BITE_NEEDS_CAMOUFLAGE = True  # False: BITE works without RECOGNIZE first
 SPLITS = {"front_back": ["front", "back"], "left_right": ["left", "right"], "diagonal": ["diag1", "diag2"]}
 GAME_S = 5 * 60
 
+# Walking guide on /horizontal: a ghost knob on every slider glides up and down to one shared rhythm, the same on
+# both phones (the server sends the clock). Following the ghosts with the sliders makes the chameleon walk.
+# Per leg the ghost goes up (foot lifted, leg swings forward) during GUIDE_UP_SHARE of a beat, then down (foot on the
+# floor, pushes the body forward) during the rest. GUIDE_PHASE shifts each leg in the beat (0..1).
+GUIDE_PERIOD_S = 4.0      # seconds for one full up-and-down of a leg (higher = slower)
+GUIDE_SWING = 0.6         # how far the ghost goes up and down (1 = the whole slider)
+GUIDE_UP_SHARE = 0.5      # part of the beat the foot is up
+GUIDE_PHASE = {"FL": 0.0, "BR": 0.0, "FR": 0.5, "BL": 0.5}  # diagonal legs together, like a chameleon (trot)
+# Slower and steadier, one foot up at a time: GUIDE_PHASE = {"BL": 0, "FL": 0.25, "BR": 0.5, "FR": 0.75} with
+# GUIDE_UP_SHARE = 0.25.
+
 ble_service = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"  # Petoi BLE UART
 ble_rx_char = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  # we write commands here
 ble_tx_char = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"  # the robot answers here
@@ -371,6 +382,14 @@ class Game:
                 "remaining": None if self.round_end is None or self.over
                 else max(0.0, round(self.round_end - asyncio.get_running_loop().time(), 1)),
                 "length": GAME_S,
+            },
+            "guide": {  # the moving ghost knobs on /horizontal (see GUIDE_PERIOD_S)
+                "start": None if self.round_end is None else self.round_end - GAME_S,  # server time the beat started
+                "now": asyncio.get_running_loop().time(),  # server time now, so the phones share one clock
+                "period": GUIDE_PERIOD_S,
+                "swing": GUIDE_SWING,
+                "up": GUIDE_UP_SHARE,
+                "phase": GUIDE_PHASE,
             },
             "bite": {
                 "pressed": sorted(set(self.bite_held.values())),  # roles holding BITE right now

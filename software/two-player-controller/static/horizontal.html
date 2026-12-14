@@ -119,11 +119,11 @@
   .knob.lifted { filter:drop-shadow(0 0 6px #f4ffb0) drop-shadow(0 0 3px #fff); }
   .foot.lifted { filter:drop-shadow(0 0 5px #fff); }
   .knob.grab { filter:drop-shadow(0 0 5px #fff); }
-  /* walking guide: a see-through knob that breathes where this slider should go next */
-  .ghost { display:none; pointer-events:none; transform-box:fill-box; transform-origin:center;
-    filter:drop-shadow(0 0 4px #fff); }
-  .ghost.show { display:inline; animation:ghost 1.1s ease-in-out infinite; }
-  @keyframes ghost { 0%,100% { opacity:.3; transform:scale(.9) } 50% { opacity:.7; transform:scale(1.06) } }
+  /* walking guide: a see-through knob that glides up and down; keep your knob on it */
+  .ghost { display:none; pointer-events:none; opacity:.45; filter:drop-shadow(0 0 4px #fff); transition:opacity .2s; }
+  .ghost.show { display:inline; }
+  .ghost.up { opacity:.6; filter:drop-shadow(0 0 6px #f4ffb0) drop-shadow(0 0 3px #fff); }
+  .ghost.hit { opacity:.85; filter:drop-shadow(0 0 7px #7dff6a) drop-shadow(0 0 3px #fff); }
   #timer { font-family:var(--font); font-weight:700; font-size:20px; fill:#0d504c; text-anchor:middle; }
   #timer.low { fill:#c62a1c; }
   /* the empty spot inside the frame under TONG.
@@ -257,7 +257,7 @@
       <g id="arms"></g>
       <image id="cham" href="/img/cham.png" x="228" y="50" width="164" height="224"/>
       <g id="feet"></g>
-      <!-- walking guide: a ghost knob shows where to move the slider next -->
+      <!-- walking guide: a ghost knob glides up and down; the player keeps the knob on it -->
       <image class="ghost" data-slot="0" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
       <image class="ghost" data-slot="1" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
       <!-- slider knobs -->
@@ -431,6 +431,9 @@ function connect() {
       timerAt = round.remaining == null ? null : { secs: round.remaining, t: performance.now() };
       if (me && !round.seats.includes(me)) send({type:'ready', player:me});   // the laptop restarted: sit down again
     }
+    if (msg.guide) {   // the shared walking beat; clockOffset turns this phone's clock into the laptop's
+      guide = msg.guide; clockOffset = msg.guide.now * 1000 - performance.now();
+    }
     // Own legs: while you drag and just after, the page knows better than the server (its message may still be
     // about an older position, and would otherwise undo the foot going down when you let go).
     const now = performance.now();
@@ -460,7 +463,7 @@ function render() {
   }
   // which role this phone plays: player 1 gets the first role of the split, player 2 the second
   const wantRole = round.split && me ? SPLITS[round.split][me - 1] : null;
-  if (wantRole && wantRole !== role && ROLES[wantRole]) { role = wantRole; guideStep = 0; send({type:'join', role}); labelSliders(); }
+  if (wantRole && wantRole !== role && ROLES[wantRole]) { role = wantRole; send({type:'join', role}); labelSliders(); }
 
   if (screen === 'start') {
     const waiting = !!me || full;
@@ -470,7 +473,6 @@ function render() {
     $('startMsg').classList.toggle('pulse', !full);
   }
   if (screen === 'choose') {
-    guideStep = 0;                         // every round the walking guide starts at its first step
     // only this phone's player in the legend, moved to the middle of the board (x 263.5)
     const shift = me === 1 ? 73 : -72;
     $('legendItemImg').setAttribute('x', shift);
@@ -605,33 +607,31 @@ function toast(text) {     // a message from the laptop, for a few seconds
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2600);
 }
 
-// ---------- walking guide: ghost knobs show where to move your sliders to walk ----------
-// The same idea as the guide on main's old horizontal page, made for one slider per leg: slider up = the foot lifts
-// and swings forward, slider down = the foot is on the floor and pushes back (that moves the body forward).
-// Per player: the first leg up, the second leg up, then both down. Each player follows their own steps, so nobody
-// waits for the partner. Player 1 starts with their first leg; player 2 with the leg diagonal to it when they have
-// it, so at the same pace the legs in the air are diagonal partners. Every other round the other leg goes first,
-// so the chameleon walks straight. No texts (the play screen has none): only the ghosts and a short buzz.
-const GUIDE_FORWARD = 0.6;    // swing target for "up" (-1 = slider at the bottom, 1 = at the top)
-const GUIDE_BACK = -0.6;      // swing target for "both down"
-const GUIDE_ROOM = 0.12;      // how close the slider has to come to the ghost
-const DIAGONAL = { FL:'BR', BR:'FL', FR:'BL', BL:'FR' };
-let guideStep = 0;            // steps done since the round started; 3 steps make one round
-function guideSteps(n) {
-  const [a, b] = ROLES[role].legs, p1First = ROLES[SPLITS[round.split][0]].legs[0];
-  let first = me === 1 ? a : (ROLES[role].legs.includes(DIAGONAL[p1First]) ? DIAGONAL[p1First] : a);
-  let second = first === a ? b : a;
-  if (n % 2) [first, second] = [second, first];
-  return [[[first, GUIDE_FORWARD]], [[second, GUIDE_FORWARD]], [[first, GUIDE_BACK], [second, GUIDE_BACK]]];
+// ---------- walking guide: ghost knobs glide up and down, follow them with your sliders ----------
+// Slider up = the foot lifts and swings forward, slider down = the foot is on the floor and pushes back (that moves
+// the body forward). The laptop sends one shared beat (guide in its status: start, period, phase per leg), so the
+// ghosts on both phones move together and in the right order for walking: following them makes the chameleon walk.
+// Each ghost rises (foot up) during guide.up of the beat and sinks (foot down) during the rest, softly at both ends.
+// Your ghost lights up green while your knob is on it. No texts (the play screen has none).
+const GUIDE_ROOM = 0.15;      // how close your knob has to be to the ghost to count as following (slider = -1..1)
+let guide = null, clockOffset = 0;
+const ease = u => (1 - Math.cos(Math.PI * u)) / 2;
+function ghostAt(name) {      // where this leg's ghost is now: { swing: -1..1, up: true while the foot is up }
+  if (!guide || guide.start == null) return null;
+  const t = (performance.now() + clockOffset) / 1000 - guide.start;
+  const p = ((t / guide.period + (guide.phase[name] || 0)) % 1 + 1) % 1, a = guide.swing, up = guide.up;
+  if (p < up) return { swing: -a + 2 * a * ease(p / up), up: true };
+  return { swing: a - 2 * a * ease((p - up) / (1 - up)), up: false };
 }
-const reached = ([name, goal]) => goal > 0 ? legs[name].swing >= goal - GUIDE_ROOM : legs[name].swing <= goal + GUIDE_ROOM;
-function updateGuide() {   // moves on as soon as every target of the step is reached
-  const step = () => guideSteps(Math.floor(guideStep / 3))[guideStep % 3];
-  for (let n = 0; n < 3 && step().every(reached); n++) {
-    guideStep++;
-    try { navigator.vibrate && navigator.vibrate(12); } catch (err) {}
-  }
-  return step();
+function drawGhosts() {
+  document.querySelectorAll('#playArt .ghost').forEach(g => {
+    const name = ROLES[role].legs[g.dataset.slot], at = ghostAt(name);
+    g.classList.toggle('show', !!at);
+    if (!at) return;
+    g.setAttribute('x', PLAY.track.x[g.dataset.slot] - 19.5); g.setAttribute('y', (knobY(at.swing) - 19.5).toFixed(1));
+    g.classList.toggle('up', at.up);
+    g.classList.toggle('hit', Math.abs(legs[name].swing - at.swing) <= GUIDE_ROOM);
+  });
 }
 
 // send leg updates at most ~20 times a second
@@ -648,12 +648,7 @@ function renderPlay() {
     k.setAttribute('x', PLAY.track.x[slot] - 19.5); k.setAttribute('y', (y - 19.5).toFixed(1));
     k.classList.toggle('lifted', leg.lift > 0.3);
   });
-  const step = updateGuide();
-  document.querySelectorAll('#playArt .ghost').forEach(g => {
-    const target = step.find(([name]) => name === ROLES[role].legs[g.dataset.slot]);
-    g.classList.toggle('show', !!target && !reached(target));
-    if (target) { g.setAttribute('x', PLAY.track.x[g.dataset.slot] - 19.5); g.setAttribute('y', (knobY(target[1]) - 19.5).toFixed(1)); }
-  });
+  drawGhosts();
   const partnerRole = SPLITS[round.split][2 - me];
   $('lampMe').classList.toggle('on', biteHeld);
   $('lampThem').classList.toggle('on', bite.pressed.includes(partnerRole));
@@ -814,6 +809,7 @@ function drawPlayTongue(out) {
 function frame() {
   if (lastScreen === 'play' && role && ROLES[role]) {
     drawFeet();
+    drawGhosts();
     drawPlayTongue(drawTongue());
     if (timerAt) {
       const left = Math.max(0, timerAt.secs - (performance.now() - timerAt.t) / 1000);

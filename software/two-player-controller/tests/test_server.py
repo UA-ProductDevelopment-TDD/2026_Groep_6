@@ -79,7 +79,7 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(screen, page)
         self.assertIn('rel="manifest"', page)
         self.assertIn('class="ghost"', page)  # the walking guide: ghost knobs on the sliders
-        self.assertIn("function guideSteps", page)
+        self.assertIn("function ghostAt", page)  # the ghosts move to the laptop's shared beat
         self.assertIn("requestFullscreen", page)  # on a phone every tap asks for fullscreen until it is
         self.assertEqual(response.headers.get("Cache-Control"), "no-cache")
         self.assertRegex(page, r'src="/img/coin\.png\?v=\d+"')  # a changed picture gets a new address (iPhones)
@@ -360,6 +360,24 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["round"]["split"], "diagonal")
         self.assertAlmostEqual(status["round"]["remaining"], server.GAME_S, delta=1)
         self.assertEqual(server.SPLITS["diagonal"], ["diag1", "diag2"])  # player 1 gets diag1, player 2 diag2
+
+    async def test_walking_guide_beat_is_shared_and_starts_with_the_round(self):
+        a, _ = await self.press_start()
+        b, _ = await self.press_start()
+        status = await self.latest_status(a)
+        self.assertIsNone(status["guide"]["start"])  # no round yet: no ghosts
+        await a.send_str(json.dumps({"type": "pick", "split": "diagonal"}))
+        await a.send_str(json.dumps({"type": "confirm"}))
+        status_a, status_b = await self.latest_status(a), await self.latest_status(b)
+        guide = status_a["guide"]
+        self.assertEqual(guide["start"], status_b["guide"]["start"])  # both phones get the same beat
+        self.assertAlmostEqual(guide["now"] - guide["start"], 0, delta=1)
+        self.assertEqual(guide["period"], server.GUIDE_PERIOD_S)
+        self.assertEqual(set(guide["phase"]), set(server.LEGS))
+        # diagonal partners step together, the two pairs half a beat apart (a chameleon's walk)
+        self.assertEqual(guide["phase"]["FL"], guide["phase"]["BR"])
+        self.assertEqual(guide["phase"]["FR"], guide["phase"]["BL"])
+        self.assertAlmostEqual(abs(guide["phase"]["FL"] - guide["phase"]["FR"]), 0.5)
 
     async def test_time_up_ends_the_round_and_again_goes_back_to_the_menu(self):
         with mock.patch.object(server, "GAME_S", 0.2):

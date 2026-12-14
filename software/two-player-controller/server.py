@@ -14,12 +14,13 @@ takes one photo only when both players press RECOGNIZE.
 Use --camera URL for another address, or --no-camera to switch it off.
 Add --legs natural to try the natural leg movement (see README).
 
-The landscape page with sliders and the BITE button is at /horizontal.
+The landscape game Kameleon GO! (start, choose, 5-minute round, end) is at /horizontal.
 """
 
 import argparse
 import asyncio
 import json
+import re
 import socket
 import threading
 import urllib.request
@@ -79,6 +80,12 @@ CHAMELEON_COMMAND = "v"
 CAMERA_TIMEOUT_S = 5.0        # a colour from a camera program older than this counts as "no camera"
 RECOGNIZE_WINDOW_S = 5.0      # how close together the two RECOGNIZE presses must be
 BITE_NEEDS_CAMOUFLAGE = True  # False: BITE works without RECOGNIZE first
+
+# Kameleon GO! rounds (the horizontal page). Each phone presses START and gets a seat: player 1 or 2.
+# With both seated, one of them picks a split and confirms; player 1 gets the first role of that split,
+# player 2 the second. A round lasts GAME_S seconds, then both phones show the end screen.
+SPLITS = {"front_back": ["front", "back"], "left_right": ["left", "right"], "diagonal": ["diag1", "diag2"]}
+GAME_S = 5 * 60
 
 ble_service = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"  # Petoi BLE UART
 ble_rx_char = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  # we write commands here
@@ -182,6 +189,54 @@ class Game:
         self.still_camera = None  # esp32_camera.StillCamera: one photo per RECOGNIZE (None = camera program)
         self.recognize_time = {}  # role -> time of its last RECOGNIZE press
         self.taking_photo = False
+        self.on_change = None   # async function that tells the phones (set by make_app)
+        self.sockets = set()    # every connected phone, with or without a role
+        # Kameleon GO! round
+        self.seats = {}         # websocket -> player number (1 or 2)
+        self.picked = None      # split someone tapped in the menu, not confirmed yet
+        self.split = None       # split of the running round (a key of SPLITS), None = in the menu
+        self.round_end = None   # loop time when the round ends
+        self.over = False       # the time is up: end screen
+        self._round_timer = None
+
+    # ---------------- Kameleon GO! round ----------------
+    def take_seat(self, ws, wish=None):
+        """A phone pressed START. Returns its player number, or None when two players already play."""
+        if ws in self.seats:
+            return self.seats[ws]
+        free = [n for n in (1, 2) if n not in self.seats.values()]
+        if not free:
+            return None
+        self.seats[ws] = wish if wish in free else free[0]  # a phone that reconnects gets its number back
+        return self.seats[ws]
+
+    def leave_seat(self, ws):
+        if self.seats.pop(ws, None) and not self.seats:
+            self.new_round()  # nobody left: the next players start from the menu
+
+    def pick(self, split):
+        if split in SPLITS and self.split is None:
+            self.picked = split
+
+    def confirm(self):
+        """Start the round with the picked split. Needs both players."""
+        if self.picked is None or self.split is not None or len(self.seats) < 2:
+            return False
+        self.split, self.over = self.picked, False
+        self.reset()
+        loop = asyncio.get_running_loop()
+        self.round_end = loop.time() + GAME_S
+        self._round_timer = loop.call_later(GAME_S, self._time_up)
+        print(f"Round started: {self.split}")
+        return True
+
+    def _time_up(self):
+        self._round_timer = None
+        self.over = True
+        self.reset()  # all feet down
+        print("Time is up!")
+        if self.on_change:
+            asyncio.get_running_loop().create_task(self.on_change())
 
     def camera_colour(self, rgb):
         """The camera sees rgb ([r, g, b] 0-255, or None for no colour). Only remembered: RECOGNIZE uses it."""
@@ -230,6 +285,14 @@ class Game:
         self.set_colour(rgb)
         self.camouflaged = True
         return self.colour
+
+    def new_round(self):
+        """Back to the menu ("Opnieuw")."""
+        if self._round_timer:
+            self._round_timer.cancel()
+            self._round_timer = None
+        self.split = self.picked = self.round_end = None
+        self.over = False
 
     def set_colour(self, rgb):
         """Set the chameleon LEDs to rgb ([r, g, b], 0-255), or turn them off with None."""
@@ -296,6 +359,16 @@ class Game:
                 "needed": BITE_NEEDS_CAMOUFLAGE,
                 "waiting": self.recognize_waiting(),  # roles that pressed RECOGNIZE, waiting for their partner
                 "photo": self.taking_photo,           # the camera is taking the photo right now
+            },
+            "round": {  # Kameleon GO! (horizontal page)
+                "seats": sorted(self.seats.values()),  # player numbers that pressed START
+                "splits": SPLITS,
+                "picked": self.picked,
+                "split": self.split,
+                "over": self.over,
+                "remaining": None if self.round_end is None or self.over
+                else max(0.0, round(self.round_end - asyncio.get_running_loop().time(), 1)),
+                "length": GAME_S,
             },
             "bite": {
                 "pressed": sorted(set(self.bite_held.values())),  # roles holding BITE right now
@@ -494,12 +567,11 @@ async def robot_loop(game, robot):
 # ------------------------------- web server --------------------------------
 async def broadcast(game):
     message = json.dumps(game.status())
-    for sockets in game.players.values():
-        for ws in list(sockets):
-            try:
-                await ws.send_str(message)
-            except ConnectionError:
-                pass
+    for ws in list(game.sockets):  # also phones still on a start or menu screen
+        try:
+            await ws.send_str(message)
+        except ConnectionError:
+            pass
 
 
 async def toast(game, sockets, text):
@@ -516,6 +588,7 @@ async def websocket(request):
     ws = web.WebSocketResponse(heartbeat=10)
     await ws.prepare(request)
     await ws.send_str(json.dumps(game.status()))  # the page needs the roles before a player picks one
+    game.sockets.add(ws)
     role = None
     try:
         async for msg in ws:
@@ -552,8 +625,20 @@ async def websocket(request):
                         await toast(game, both, "No colour from the camera")
             elif data.get("type") == "reset":
                 game.reset()
+            # Kameleon GO! round (horizontal page)
+            elif data.get("type") == "ready":
+                player = game.take_seat(ws, data.get("player"))
+                await ws.send_str(json.dumps({"type": "seat", "player": player}))  # None: two already play
+            elif data.get("type") == "pick" and ws in game.seats:
+                game.pick(data.get("split"))
+            elif data.get("type") == "confirm" and ws in game.seats:
+                game.confirm()
+            elif data.get("type") == "again" and ws in game.seats:
+                game.new_round()
             await broadcast(game)
     finally:
+        game.sockets.discard(ws)
+        game.leave_seat(ws)
         game.bite_held.pop(ws, None)
         if role:
             game.players[role].discard(ws)
@@ -584,12 +669,27 @@ async def api_colour(request):
     return web.json_response({"ok": True, "seen": game.seen, "colour": game.colour, "camouflaged": game.camouflaged})
 
 
+# The pages are never cached, so a phone always gets the newest version after a reload.
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+
 async def index(request):
-    return web.FileResponse(STATIC / "index.html")
+    return web.FileResponse(STATIC / "index.html", headers=NO_CACHE)
+
+
+def with_picture_versions(html):
+    """Adds the time a picture last changed to its address: /img/coin.png -> /img/coin.png?v=1765614000.
+    iPhones keep pictures in their memory even when told not to; a changed picture then has a new address,
+    so the phone has to fetch it. The server ignores the ?v= part."""
+    def versioned(match):
+        file = STATIC / "img" / match.group(1)
+        return f"{match.group(0)}?v={int(file.stat().st_mtime)}" if file.exists() else match.group(0)
+    return re.sub(r"/img/([\w.-]+\.png)", versioned, html)
 
 
 async def horizontal(request):
-    return web.FileResponse(STATIC / "horizontal.html")
+    html = with_picture_versions((STATIC / "horizontal.html").read_text(encoding="utf-8"))
+    return web.Response(text=html, content_type="text/html", headers=NO_CACHE)
 
 
 # These make /horizontal installable as an app on the phone's home screen (see README).
@@ -602,10 +702,20 @@ async def service_worker(request):
     return web.FileResponse(STATIC / "sw.js", headers={"Content-Type": "text/javascript", "Cache-Control": "no-cache"})
 
 
+async def no_cache_files(request, response):
+    """The pictures and icons are never cached either: when one changes (a new word on a button, say), phones
+    show it after a reload. no-cache still lets a phone keep its copy; it only asks the laptop whether the
+    file changed (that answer is tiny), so nothing is downloaded twice."""
+    if request.path.startswith(("/img/", "/icons/")):
+        response.headers["Cache-Control"] = "no-cache"
+
+
 def make_app(game):
     """The web app: the phone pages on / and /horizontal, the game on /ws. Used by main() and the tests."""
     app = web.Application()
     app["game"] = game
+    app.on_response_prepare.append(no_cache_files)
+    game.on_change = lambda: broadcast(game)  # so the round timer can tell the phones
     app.router.add_get("/", index)
     app.router.add_post("/api/colour", api_colour)
     app.router.add_get("/horizontal", horizontal)
@@ -613,6 +723,7 @@ def make_app(game):
     app.router.add_get("/manifest.webmanifest", manifest)
     app.router.add_get("/sw.js", service_worker)
     app.router.add_static("/icons", STATIC / "icons")
+    app.router.add_static("/img", STATIC / "img")  # the pictures of Kameleon GO!, cut from the UI pair's design
     return app
 
 
@@ -679,7 +790,7 @@ async def main():
     for ip in local_ips():
         print(f"    http://{ip}:{args.port}")
     print("If the first one shows something else, try the next. Use the one that says 'Bittle Duo'.")
-    print("Landscape version with sliders and BITE: add /horizontal to the address.\n")
+    print("The game Kameleon GO! (landscape): add /horizontal to the address.\n")
 
     await robot_loop(game, robot)
 

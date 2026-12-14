@@ -35,6 +35,9 @@
 #define TONGUE_JOINT 1            // servo header of the tongue: 1 = socket 14 (GPIO 14, our tongue), 2 = socket 5. Not a Grove port!
 #define TONGUE_IN_ANGLE 160       // SG90 angle (0-180) with the tongue in (not biting). "y 160" goes there too
 #define TONGUE_OUT_ANGLE 120        // SG90 angle (0-180) with the tongue out (biting). "y 120" goes there too
+#define CHAMELEON_PUPPET          // no dog behaviours: only the commands move the legs. No fall recovery, no gyro balancing,
+                                  // no reactions to being pushed, lifted, knocked or turned, no random moves (see src/reaction.h),
+                                  // no reactions to sensors, voice or the IR remote (see readSignal() in src/moduleManager.h)
 #include "src/OpenCat.h"
 
 // Set Arduino loop task stack size to 16KB (default is 8KB) for debugging

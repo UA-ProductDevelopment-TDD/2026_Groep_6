@@ -9,6 +9,12 @@ void finishWebCommand();
 #endif
 
 void dealWithExceptions() {
+#ifdef CHAMELEON_PUPPET  // see OpenCatEsp32.ino: the robot never moves on its own
+  gyroBalanceQ = false;   // no balancing corrections on top of the angles it gets
+  autoSwitch = false;     // no random moves or auto rest (randomMind)
+  imuException = 0;       // ignore fallen / lifted / pushed / knocked / turning
+  prev_imuException = 0;
+#endif
 #ifdef GYRO_PIN
 
   // Handle turning exception regardless of gyroBalanceQ status
@@ -374,6 +380,10 @@ void reaction() {  // Reminder:  reaction() is repeatedly called in the "forever
                             // && when lastToken is one of the listed values)
       printToAllPorts('G');
     }
+#ifdef CHAMELEON_PUPPET
+    gyroBalanceQ = false;  // the line above turns balancing back on after rest or calibration: keep it off
+    autoSwitch = false;
+#endif
     if (token != T_PAUSE && !tStep) {
       tStep = 1;
       printToAllPorts('p');

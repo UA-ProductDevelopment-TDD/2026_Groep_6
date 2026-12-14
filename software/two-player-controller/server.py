@@ -54,6 +54,8 @@ FRONT = {"center": 42, "range": 28, "knee_at_front": 0, "knee_slope": 0.45}
 BACK = {"center": 48, "range": 26, "knee_at_front": 0, "knee_slope": 0.45}
 LIFT_DEGREES = 35       # how far the knee folds when the foot is fully lifted
 SEND_RATE_HZ = 15       # how often new angles go to the robot (max)
+MOVE_S = 0.4            # seconds a joint takes to glide from its old angle to a new one (0 = jump at once)
+MOVE_EASE = True        # True: start and stop softly (smoothstep), False: constant speed (plain lerp)
 START_COMMANDS = ["gb", "y in"]  # gyro balancing off, so the robot doesn't fight the players; tongue in (not biting)
 PARTNER = {"left": "right", "right": "left", "front": "back", "back": "front", "diag1": "diag2", "diag2": "diag1"}
 
@@ -551,17 +553,59 @@ async def robot_loop(game, robot):
         await robot.send(cmd)
         await asyncio.sleep(0.3)
     last = None
+    glide = Glide(MOVE_S)
     game.changed.set()  # send the starting stance right away
     while True:
-        await game.changed.wait()
+        if not glide.moving():  # nothing gliding: sleep until a phone changes something
+            await game.changed.wait()
         game.changed.clear()
         while game.pending:
             await robot.send(game.pending.pop(0))
-        cmd = game.command()
+        cmd = glide.step(game.command(), asyncio.get_running_loop().time())
         if cmd != last:
             await robot.send(cmd)
             last = cmd
         await asyncio.sleep(1 / SEND_RATE_HZ)
+
+
+class Glide:
+    """Lets every joint glide to its new angle in MOVE_S seconds instead of jumping there.
+
+    For each joint it remembers where the move started, where it goes and when it started, and
+    interpolates (lerp) between the two. A new target in the middle of a move starts a new glide from
+    the angle the joint has right now, so it never jumps back. The very first command is sent as is."""
+
+    def __init__(self, seconds):
+        self.seconds = seconds
+        self.moves = {}  # joint -> (start angle, target angle, start time)
+        self.now = 0.0
+
+    def angle(self, joint, now):
+        start, target, t0 = self.moves[joint]
+        if self.seconds <= 0:
+            return target
+        t = clamp((now - t0) / self.seconds, 0, 1)
+        if MOVE_EASE:
+            t = t * t * (3 - 2 * t)  # smoothstep: slow start, slow stop
+        return start + (target - start) * t
+
+    def moving(self):
+        return any(self.angle(j, self.now) != target for j, (_, target, _) in self.moves.items())
+
+    def step(self, cmd, now):
+        """cmd: "i joint angle ..." with the target angles. Returns the command for this moment."""
+        self.now = now
+        parts = cmd.split()
+        if not parts or parts[0] != "i":
+            return cmd
+        out = ["i"]
+        for joint, target in zip(parts[1::2], map(float, parts[2::2])):
+            if joint not in self.moves:
+                self.moves[joint] = (target, target, now)
+            elif self.moves[joint][1] != target:
+                self.moves[joint] = (self.angle(joint, now), target, now)
+            out += [joint, str(round(self.angle(joint, now)))]
+        return " ".join(out)
 
 
 # ------------------------------- web server --------------------------------

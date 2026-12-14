@@ -605,7 +605,10 @@ class StudioRobot:
 
     async def send(self, text):
         parts = text.split()
-        if parts[0] != "i":  # the simulator only needs the joint angles
+        if parts[0].startswith("k"):  # a gait or posture (easy mode: kwkF, ktrF, kvtL, kup...): the Studio plays it
+            await asyncio.to_thread(self._call, "/api/skill", {"command": text})
+            return
+        if parts[0] != "i":  # otherwise the simulator only needs the joint angles
             return
         pose = {}
         for servo, angle in zip(parts[1::2], parts[2::2]):

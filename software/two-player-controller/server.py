@@ -483,16 +483,40 @@ class BleRobot:
         if len(matches) > 1:
             print("Several Bittles found: " + ", ".join(d.name or d.address for d in matches) +
                   ". Using the first one; pick yours with --ble <part of its name>, e.g. --ble Bittle14")
-        device = matches[0]
-        self.client = BleakClient(device)
-        await self.client.connect()
+        self.device = matches[0]
         self.chunk = 20  # the firmware handles one BLE packet of at most 20 bytes as one command
+        self.fresh = False  # True right after a reconnect: robot_loop then sends the current command again
+        self.next_try = 0.0
+        await self._open()
+
+    async def _open(self):
+        from bleak import BleakClient
+
+        self.client = BleakClient(self.device, disconnected_callback=self._lost)
+        await asyncio.wait_for(self.client.connect(), timeout=15)
         self.last_angles = {}  # joint -> angle the robot already got (see send)
-        print(f"Connected to {device.name} over Bluetooth")
+        print(f"Connected to {self.device.name} over Bluetooth")
         try:
             await self.client.start_notify(ble_tx_char, self._reply)
         except Exception as error:  # older firmware may not offer answers: sending still works
             print(f"(No answers from the robot over Bluetooth: {error})")
+
+    def _lost(self, _client):
+        print("Bluetooth: lost the robot. Reconnecting by itself...")
+
+    async def _reconnect(self):
+        """The connection dropped (robot restarted, out of range...): connect again, at most every 3 seconds."""
+        loop = asyncio.get_running_loop()
+        if loop.time() < self.next_try:
+            return False
+        self.next_try = loop.time() + 3
+        try:
+            await self._open()
+        except Exception as error:
+            print(f"Bluetooth: reconnecting failed ({error}). Is the Bittle on? Trying again...")
+            return False
+        self.fresh = True
+        return True
 
     def _reply(self, _sender, data):
         text = bytes(data).decode(errors="replace").strip()
@@ -534,6 +558,8 @@ class BleRobot:
         """Send one command; True if the robot confirmed it."""
         if DEBUG:
             print("->", text)
+        if not self.client.is_connected and not await self._reconnect():
+            return False
         data = (text + "\n").encode()
         for start in range(0, len(data), self.chunk):
             try:
@@ -613,6 +639,10 @@ async def robot_loop(game, robot):
         if cmd != last:
             await robot.send(cmd)
             last = cmd
+        if getattr(robot, "fresh", False):  # Bluetooth came back: send everything again
+            robot.fresh = False
+            last = None
+            game.changed.set()
         await asyncio.sleep(1 / SEND_RATE_HZ)
 
 
@@ -852,7 +882,15 @@ def local_ips():
     return ips or ["127.0.0.1"]
 
 
+def quiet_disconnects(loop, context):
+    """Windows prints a long ConnectionResetError each time a phone closes the page: that is normal, hide it."""
+    if isinstance(context.get("exception"), ConnectionResetError):
+        return
+    loop.default_exception_handler(context)
+
+
 async def main():
+    asyncio.get_running_loop().set_exception_handler(quiet_disconnects)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     link = parser.add_mutually_exclusive_group(required=True)
     link.add_argument("--serial", metavar="PORT", help="USB serial port, e.g. COM5 or /dev/ttyUSB0")

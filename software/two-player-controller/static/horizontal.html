@@ -89,6 +89,14 @@
   .card.on { transform:translateY(-4px); }
   .card.on img { box-shadow:0 0 0 4px #fff, 0 0 16px 4px rgba(255,255,255,.85); }
   .card.on.down { transform:translateY(-1px) scale(.97); }
+  /* the two mode cards (EASY / HARD), drawn on the board in the colours of the play screen */
+  .mode-card { top:22%; height:62%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6%;
+    color:#fffbe9; font-family:var(--font); font-weight:700; font-size:clamp(10px, 2vw, 20px); line-height:1.2;
+    border-radius:18px; border:3px solid #fbe9c8; background:radial-gradient(ellipse at 50% 30%, #3a7a2a, #163f12 75%);
+    text-shadow:0 2px 3px rgba(0,0,0,.6); }
+  .mode-card b { font-size:2.4em; letter-spacing:.05em; }
+  .mode-card span { opacity:.92; padding:0 6%; text-align:center; }
+  .mode-card.on { box-shadow:0 0 0 4px #fff, 0 0 16px 4px rgba(255,255,255,.85); }
 
   /* 3. play */
   #play { --extra:0px; }
@@ -124,6 +132,20 @@
   .ghost.show { display:inline; }
   .ghost.up { opacity:.6; filter:drop-shadow(0 0 6px #f4ffb0) drop-shadow(0 0 3px #fff); }
   .ghost.hit { opacity:.85; filter:drop-shadow(0 0 7px #7dff6a) drop-shadow(0 0 3px #fff); }
+  /* EASY / HARD toggle on top of the play screen, over the frame between the leaves */
+  #modeToggle { position:absolute; left:40.5%; top:12.3%; width:19%; height:7.3%; display:flex; padding:0; z-index:2;
+    border-radius:999px; overflow:hidden; border:2px solid #fbe9c8; background:#0d3a0b; touch-action:manipulation;
+    box-shadow:0 2px 5px rgba(0,0,0,.5); font-family:var(--font); font-weight:700; font-size:max(9px, 1.8cqw); }
+  #modeToggle span { flex:1; display:flex; align-items:center; justify-content:center; color:#fffbe9; opacity:.55;
+    transition:background .15s, opacity .15s; }
+  #modeToggle span.on { opacity:1; background:linear-gradient(#e29245, #c06a26 60%, #9c5019); }
+  /* easy mode: the sticks */
+  .easyText { fill:#fffbe9; font-family:var(--font); font-weight:700; font-size:12px; stroke:#0b2109; stroke-width:3;
+    paint-order:stroke; opacity:.6; transition:opacity .15s; }
+  .easyText.on { fill:#f4ffb0; opacity:1; }
+  .stick { position:absolute; touch-action:none; }
+  #walkPad { left:79.7%; top:22%; width:13%; height:68%; }
+  #turnPad { left:68.5%; top:50%; width:27%; height:34%; }
   #timer { font-family:var(--font); font-weight:700; font-size:20px; fill:#0d504c; text-anchor:middle; }
   #timer.low { fill:#c62a1c; }
   /* the empty spot inside the frame under TONG.
@@ -232,10 +254,9 @@
         <image id="legendItemImg" href="/img/choose.png" width="580" height="282" mask="url(#legendItem)"/>
       </g>
     </svg>
-    <!-- the three cards from the design: FRONT / BACK, LEFT / RIGHT, DIAGONAL -->
-    <button class="btn card" data-split="front_back" style="left:10.17%; width:26.72%"><img src="/img/card-1.png" alt="">FRONT / BACK</button>
-    <button class="btn card" data-split="left_right" style="left:37.76%; width:24.83%"><img src="/img/card-2.png" alt="">LEFT / RIGHT</button>
-    <button class="btn card" data-split="diagonal" style="left:63.28%; width:26.72%; height:73.76%"><img src="/img/card-3.png" alt="">DIAGONAL</button>
+    <!-- two modes: EASY (player 1 walks, player 2 turns) and HARD (each player moves two legs) -->
+    <button class="btn card mode-card" data-split="easy" style="left:11%; width:37%"><b>EASY</b><span>player 1 walks,<br>player 2 turns</span></button>
+    <button class="btn card mode-card" data-split="hard" style="left:52%; width:37%"><b>HARD</b><span>move the legs yourselves,<br>follow the ghosts</span></button>
   </div>
 </section>
 
@@ -263,9 +284,33 @@
       <!-- slider knobs -->
       <image class="knob" data-slot="0" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
       <image class="knob" data-slot="1" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
+      <!-- easy mode: the painted leg rails are covered, and each player gets one stick -->
+      <g id="easyArt" visibility="hidden">
+        <filter id="coverSoft" x="-30%" y="-10%" width="160%" height="120%"><feGaussianBlur stdDeviation="3"/></filter>
+        <rect class="cover" data-slot="0" x="72" y="70" width="36" height="196" rx="16" fill="rgb(18,58,12)" filter="url(#coverSoft)"/>
+        <rect class="cover" data-slot="1" x="497" y="70" width="36" height="196" rx="16" fill="rgb(18,58,12)" filter="url(#coverSoft)"/>
+        <!-- player 1: the walk stick on the right rail. Up = walk, further up = trot; let go = stop -->
+        <g id="walkStick">
+          <text class="easyText" data-gait="trot" x="500" y="131" text-anchor="end">TROT</text>
+          <text class="easyText" data-gait="walk" x="500" y="172" text-anchor="end">WALK</text>
+          <text class="easyText" data-gait="stop" x="500" y="234" text-anchor="end">STOP</text>
+          <image class="knob" id="walkKnob" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
+        </g>
+        <!-- player 2: the turn stick, a sideways rail. Left = turn left, right = turn right; let go = straight -->
+        <g id="turnStick">
+          <rect x="425" y="190" width="130" height="20" rx="10" fill="rgb(82,52,245)" stroke="rgb(40,26,150)" stroke-width="1.5"/>
+          <text class="easyText" data-dir="left" x="430" y="232">◀ LEFT</text>
+          <text class="easyText" data-dir="right" x="550" y="232" text-anchor="end">RIGHT ▶</text>
+          <image class="knob" id="turnKnob" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
+        </g>
+      </g>
     </svg>
     <div class="hit rail" data-slot="0" aria-label="leg 1"></div>
     <div class="hit rail" data-slot="1" aria-label="leg 2"></div>
+    <div class="stick hidden" id="walkPad" aria-label="walk"></div>
+    <div class="stick hidden" id="turnPad" aria-label="turn"></div>
+    <!-- EASY / HARD: switches the mode for both players -->
+    <button id="modeToggle" aria-label="mode"><span data-mode="easy">EASY</span><span data-mode="hard">HARD</span></button>
     <button class="btn" id="bite" aria-label="BITE"><img src="/img/coin.png" alt="">BITE</button>
     <!-- over the word "camouflage" on the chameleon: takes the colour the camera sees -->
     <button class="btn" id="camoBtn">camouflage</button>
@@ -292,7 +337,8 @@
 // The server gives each phone a seat (player 1 or 2) and holds the split and the timer (status.round).
 // Which legs each role has comes from the server too (status.roles).
 const ROLES = {};                 // role -> legs, from the server
-let SPLITS = { front_back:['front','back'], left_right:['left','right'], diagonal:['diag1','diag2'] };
+let SPLITS = { easy:['walk','turn'], hard:['diag1','diag2'] };   // player 1 gets the first role, player 2 the second
+const easy = () => round.split === 'easy';
 const PLAYER_COLOUR = { 1:'#4b30e0', 2:'#2fd0dc' };
 
 const legs = { FL:{swing:0,lift:0}, FR:{swing:0,lift:0}, BL:{swing:0,lift:0}, BR:{swing:0,lift:0} };
@@ -463,7 +509,7 @@ function render() {
   }
   // which role this phone plays: player 1 gets the first role of the split, player 2 the second
   const wantRole = round.split && me ? SPLITS[round.split][me - 1] : null;
-  if (wantRole && wantRole !== role && ROLES[wantRole]) { role = wantRole; send({type:'join', role}); labelSliders(); }
+  if (wantRole && wantRole !== role && ROLES[wantRole]) { role = wantRole; send({type:'join', role}); labelSliders(); stickReset(); }
 
   if (screen === 'start') {
     const waiting = !!me || full;
@@ -534,6 +580,7 @@ document.querySelectorAll('.card').forEach(c => c.onclick = () => {
 
 // ---------------------------------------------------------------- 3. play
 function labelSliders() {
+  if (!ROLES[role].legs.length) return;   // easy mode: no leg sliders
   document.querySelectorAll('#playArt .label').forEach(g => {
     const [a, b] = LEG_WORDS[ROLES[role].legs[g.dataset.slot]], gap = 5;
     const wa = WORDS[a][1], wb = WORDS[b][1], x = PLAY.label[g.dataset.slot] - (wa + gap + wb) / 2;
@@ -560,7 +607,7 @@ document.querySelectorAll('.rail').forEach(rail => {
     dirty.add(start.leg); renderPlay();
   };
   rail.addEventListener('pointerdown', e => {
-    if (!role) return;
+    if (!role || easy()) return;
     e.preventDefault();
     try { rail.setPointerCapture(e.pointerId); } catch (err) {}
     const leg = ROLES[role].legs[rail.dataset.slot], y = picY(e), ky = knobY(legs[leg].swing);
@@ -624,6 +671,7 @@ function ghostAt(name) {      // where this leg's ghost is now: { swing: -1..1, 
   return { swing: a - 2 * a * ease((p - up) / (1 - up)), up: false };
 }
 function drawGhosts() {
+  if (easy()) { document.querySelectorAll('#playArt .ghost').forEach(g => g.classList.remove('show')); return; }
   document.querySelectorAll('#playArt .ghost').forEach(g => {
     const name = ROLES[role].legs[g.dataset.slot], at = ghostAt(name);
     g.classList.toggle('show', !!at);
@@ -634,6 +682,68 @@ function drawGhosts() {
   });
 }
 
+// ---------- easy mode: one stick per player ----------
+// Player 1 has the walk stick on the right rail: push it up to walk (kwkF), further up to trot (ktrF); let go and it
+// springs back and the robot stands (kup). Player 2 has the turn stick, a sideways rail: left turns left (kvtL),
+// right turns right (kvtR); let go and it springs back to the middle. The laptop sends the robot's own gaits.
+// The toggle on top switches both phones between EASY and HARD.
+const WALK = { x:515.5, rest:230, top:96 };          // picture pixels: the stick's rail and resting place
+const TURN = { y:200, mid:490, reach:55 };
+let stick = { walk:0, turn:0 }, sentGait = 'stop', sentDir = null;
+const gaitFor = u => u >= 0.7 ? 'trot' : u >= 0.3 ? 'walk' : 'stop';
+const dirFor = v => v <= -0.35 ? 'left' : v >= 0.35 ? 'right' : null;
+function stickReset() { stick = { walk:0, turn:0 }; sentGait = 'stop'; sentDir = null; }
+function renderEasy() {
+  const on = easy(), walker = role === 'walk', turner = role === 'turn';
+  $('easyArt').setAttribute('visibility', on ? 'visible' : 'hidden');
+  document.querySelectorAll('#playArt .knob[data-slot], #playArt .label').forEach(k => k.style.display = on ? 'none' : '');
+  document.querySelectorAll('.rail').forEach(r => r.classList.toggle('hidden', on));
+  $('walkPad').classList.toggle('hidden', !(on && walker));
+  $('turnPad').classList.toggle('hidden', !(on && turner));
+  $('walkStick').setAttribute('visibility', on && walker ? 'visible' : 'hidden');
+  $('turnStick').setAttribute('visibility', on && turner ? 'visible' : 'hidden');
+  // the walker keeps the right rail, so only the left one is covered; the turner covers both
+  document.querySelector('.cover[data-slot="1"]').setAttribute('visibility', on && turner ? 'visible' : 'hidden');
+  document.querySelectorAll('#modeToggle span').forEach(s => s.classList.toggle('on', s.dataset.mode === round.split));
+  if (!on) return;
+  const drive = round.drive || {};
+  $('walkKnob').setAttribute('x', WALK.x - 19.5);
+  $('walkKnob').setAttribute('y', (WALK.rest - stick.walk * (WALK.rest - WALK.top) - 19.5).toFixed(1));
+  $('turnKnob').setAttribute('x', (TURN.mid + stick.turn * TURN.reach - 19.5).toFixed(1));
+  $('turnKnob').setAttribute('y', TURN.y - 19.5);
+  document.querySelectorAll('#walkStick .easyText').forEach(t => t.classList.toggle('on', t.dataset.gait === (drive.walk || 'stop')));
+  document.querySelectorAll('#turnStick .easyText').forEach(t => t.classList.toggle('on', t.dataset.dir === drive.turn));
+}
+function stickPad(pad, move) {
+  let held = false;
+  const at = e => { const r = $('playArt').getBoundingClientRect(); return [(e.clientX - r.left) / r.width * 598, (e.clientY - r.top) / r.height * 302]; };
+  pad.addEventListener('pointerdown', e => {
+    e.preventDefault(); held = true;
+    try { pad.setPointerCapture(e.pointerId); } catch (err) {}
+    try { navigator.vibrate && navigator.vibrate(8); } catch (err) {}
+    move(...at(e)); renderPlay();
+  });
+  pad.addEventListener('pointermove', e => { if (held) { move(...at(e)); renderPlay(); } });
+  const end = () => { if (!held) return; held = false; move(null); renderPlay(); };   // springs back
+  pad.addEventListener('pointerup', end);
+  pad.addEventListener('pointercancel', end);
+}
+stickPad($('walkPad'), (x, y) => {
+  stick.walk = y == null ? 0 : clamp((WALK.rest - y) / (WALK.rest - WALK.top), 0, 1);
+  const gait = gaitFor(stick.walk);
+  if (gait !== sentGait) { sentGait = gait; send({type:'walk', gait}); try { navigator.vibrate && navigator.vibrate(15); } catch (err) {} }
+});
+stickPad($('turnPad'), (x) => {
+  stick.turn = x == null ? 0 : clamp((x - TURN.mid) / TURN.reach, -1, 1);
+  const dir = dirFor(stick.turn);
+  if (dir !== sentDir) { sentDir = dir; send({type:'turn', dir}); try { navigator.vibrate && navigator.vibrate(15); } catch (err) {} }
+});
+// the toggle: tap a side to switch both phones to that mode (tap anywhere else on it: the other mode)
+$('modeToggle').addEventListener('click', e => {
+  const want = e.target.dataset && e.target.dataset.mode ? e.target.dataset.mode : (easy() ? 'hard' : 'easy');
+  if (want !== round.split) { send({type:'mode', mode:want}); stickReset(); }
+});
+
 // send leg updates at most ~20 times a second
 setInterval(() => {
   for (const name of dirty) send({type:'leg', leg:name, ...legs[name]});
@@ -642,7 +752,8 @@ setInterval(() => {
 
 function renderPlay() {
   if (!role || !ROLES[role]) return;
-  document.querySelectorAll('#playArt .knob').forEach(k => {
+  renderEasy();
+  if (!easy()) document.querySelectorAll('#playArt .knob[data-slot]').forEach(k => {
     const slot = k.dataset.slot, leg = legs[ROLES[role].legs[slot]];
     const y = knobY(leg.swing);
     k.setAttribute('x', PLAY.track.x[slot] - 19.5); k.setAttribute('y', (y - 19.5).toFixed(1));

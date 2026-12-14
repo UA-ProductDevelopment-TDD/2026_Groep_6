@@ -462,7 +462,7 @@ void read_serial() {
 
 void readSignal() {
   moduleIndex = activeModuleIdx();
-#ifdef IR_PIN
+#if defined IR_PIN && !defined CHAMELEON_PUPPET  // puppet: no IR remote
   read_infrared();  //  newCmdIdx = 1
 #endif
   read_serial();  //  newCmdIdx = 2
@@ -483,9 +483,13 @@ void readSignal() {
 //   if (webServerConnected)
 //     webServer.handleClient();
 // #endif
-#ifdef VOICE
+#if defined VOICE && !defined CHAMELEON_PUPPET  // puppet: no voice commands
   if (moduleActivatedQ[indexOfModule(EXTENSION_VOICE)])
     read_voice();
+#endif
+#ifdef CHAMELEON_PUPPET
+  return;  // puppet: commands only come from USB / Bluetooth. No reactions to sensors (back touch, gesture,
+           // distance, light, PIR, camera, ...), no random moves and no auto rest
 #endif
 
   long current = millis();

@@ -49,6 +49,7 @@ ROLES = {
     "left": ["FL", "BL"], "right": ["FR", "BR"],      # split left / right
     "front": ["FL", "FR"], "back": ["BL", "BR"],      # split front / back
     "diag1": ["FL", "BR"], "diag2": ["FR", "BL"],     # split diagonally (like a walking gait)
+    "walk": [], "turn": [],                           # Kameleon GO! easy mode: no legs, the robot walks by itself
 }
 FRONT = {"center": 42, "range": 28, "knee_at_front": 0, "knee_slope": 0.45}
 BACK = {"center": 48, "range": 26, "knee_at_front": 0, "knee_slope": 0.45}
@@ -57,7 +58,8 @@ SEND_RATE_HZ = 15       # how often new angles go to the robot (max)
 MOVE_S = 0.4            # seconds a joint takes to glide from its old angle to a new one (0 = jump at once)
 MOVE_EASE = True        # True: start and stop softly (smoothstep), False: constant speed (plain lerp)
 START_COMMANDS = ["gb", "y in"]  # gyro balancing off, so the robot doesn't fight the players; tongue in (not biting)
-PARTNER = {"left": "right", "right": "left", "front": "back", "back": "front", "diag1": "diag2", "diag2": "diag1"}
+PARTNER = {"left": "right", "right": "left", "front": "back", "back": "front", "diag1": "diag2", "diag2": "diag1",
+           "walk": "turn", "turn": "walk"}
 
 # BITE button (on /horizontal). It only works when both players of a pair press within
 # BITE_WINDOW_S of each other. Then the chameleon's tongue shoots out: the server sends
@@ -84,10 +86,27 @@ RECOGNIZE_WINDOW_S = 5.0      # how close together the two RECOGNIZE presses mus
 BITE_NEEDS_CAMOUFLAGE = True  # False: BITE works without RECOGNIZE first
 
 # Kameleon GO! rounds (the horizontal page). Each phone presses START and gets a seat: player 1 or 2.
-# With both seated, one of them picks a split and confirms; player 1 gets the first role of that split,
-# player 2 the second. A round lasts GAME_S seconds, then both phones show the end screen.
-SPLITS = {"front_back": ["front", "back"], "left_right": ["left", "right"], "diagonal": ["diag1", "diag2"]}
+# With both seated, one of them picks a mode, EASY or HARD, and the round starts for both; player 1 gets the
+# first role of that mode, player 2 the second. During the round either player can switch between EASY and HARD
+# with the toggle on top of the screen. A round lasts GAME_S seconds, then both phones show the end screen.
+#  - easy: player 1 walks with a stick (stop / walk / trot), player 2 turns with a stick (left / right).
+#          The robot runs its own gaits (EASY_WALK, EASY_TURN). Turning wins while the stick is held.
+#  - hard: each player moves two legs by hand (diagonal split), following the ghost knobs.
+SPLITS = {"easy": ["walk", "turn"], "hard": ["diag1", "diag2"]}
+EASY_WALK = {"stop": "kup", "walk": "kwkF", "trot": "ktrF"}
+EASY_TURN = {"left": "kvtL", "right": "kvtR"}
 GAME_S = 5 * 60
+
+# Walking guide on /horizontal: a ghost knob on every slider glides up and down to one shared rhythm, the same on
+# both phones (the server sends the clock). Following the ghosts with the sliders makes the chameleon walk.
+# Per leg the ghost goes up (foot lifted, leg swings forward) during GUIDE_UP_SHARE of a beat, then down (foot on the
+# floor, pushes the body forward) during the rest. GUIDE_PHASE shifts each leg in the beat (0..1).
+GUIDE_PERIOD_S = 7.0      # seconds for one full up-and-down of a leg (higher = slower)
+GUIDE_SWING = 0.6         # how far the ghost goes up and down (1 = the whole slider)
+GUIDE_UP_SHARE = 0.5      # part of the beat the foot is up
+GUIDE_PHASE = {"FL": 0.0, "BR": 0.0, "FR": 0.5, "BL": 0.5}  # diagonal legs together, like a chameleon (trot)
+# Slower and steadier, one foot up at a time: GUIDE_PHASE = {"BL": 0, "FL": 0.25, "BR": 0.5, "FR": 0.75} with
+# GUIDE_UP_SHARE = 0.25.
 
 ble_service = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"  # Petoi BLE UART
 ble_rx_char = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  # we write commands here
@@ -198,6 +217,7 @@ class Game:
         self.picked = None      # split someone tapped in the menu, not confirmed yet
         self.split = None       # split of the running round (a key of SPLITS), None = in the menu
         self.round_end = None   # loop time when the round ends
+        self.drive = {"walk": "stop", "turn": None}  # easy mode: the walk stick (EASY_WALK) and turn stick (EASY_TURN)
         self.over = False       # the time is up: end screen
         self._round_timer = None
 
@@ -230,6 +250,15 @@ class Game:
         self.round_end = loop.time() + GAME_S
         self._round_timer = loop.call_later(GAME_S, self._time_up)
         print(f"Round started: {self.split}")
+        return True
+
+    def set_mode(self, mode):
+        """Switch the running round between easy and hard (the toggle on top of the play screen)."""
+        if mode not in SPLITS or self.split is None or self.over or mode == self.split:
+            return False
+        self.split = self.picked = mode
+        self.reset()
+        print(f"Mode: {mode}")
         return True
 
     def _time_up(self):
@@ -335,6 +364,9 @@ class Game:
         await on_change()  # so the BITE button lights up again
 
     def command(self):
+        if self.split == "easy":  # the robot walks by itself: one gait command
+            turn = self.drive["turn"]
+            return EASY_TURN[turn] if turn else EASY_WALK[self.drive["walk"]]
         parts = ["i"]
         for name, leg in LEGS.items():
             shoulder, knee = self.leg_angles(name, **self.legs[name])
@@ -344,6 +376,7 @@ class Game:
     def reset(self):
         for leg in self.legs.values():
             leg.update(swing=0.0, lift=0.0)
+        self.drive = {"walk": "stop", "turn": None}
         self.changed.set()
 
     def status(self):
@@ -371,6 +404,15 @@ class Game:
                 "remaining": None if self.round_end is None or self.over
                 else max(0.0, round(self.round_end - asyncio.get_running_loop().time(), 1)),
                 "length": GAME_S,
+                "drive": self.drive,  # easy mode: what the walk and turn sticks ask for
+            },
+            "guide": {  # the moving ghost knobs on /horizontal (see GUIDE_PERIOD_S)
+                "start": None if self.round_end is None else self.round_end - GAME_S,  # server time the beat started
+                "now": asyncio.get_running_loop().time(),  # server time now, so the phones share one clock
+                "period": GUIDE_PERIOD_S,
+                "swing": GUIDE_SWING,
+                "up": GUIDE_UP_SHARE,
+                "phase": GUIDE_PHASE,
             },
             "bite": {
                 "pressed": sorted(set(self.bite_held.values())),  # roles holding BITE right now
@@ -441,16 +483,40 @@ class BleRobot:
         if len(matches) > 1:
             print("Several Bittles found: " + ", ".join(d.name or d.address for d in matches) +
                   ". Using the first one; pick yours with --ble <part of its name>, e.g. --ble Bittle14")
-        device = matches[0]
-        self.client = BleakClient(device)
-        await self.client.connect()
+        self.device = matches[0]
         self.chunk = 20  # the firmware handles one BLE packet of at most 20 bytes as one command
+        self.fresh = False  # True right after a reconnect: robot_loop then sends the current command again
+        self.next_try = 0.0
+        await self._open()
+
+    async def _open(self):
+        from bleak import BleakClient
+
+        self.client = BleakClient(self.device, disconnected_callback=self._lost)
+        await asyncio.wait_for(self.client.connect(), timeout=15)
         self.last_angles = {}  # joint -> angle the robot already got (see send)
-        print(f"Connected to {device.name} over Bluetooth")
+        print(f"Connected to {self.device.name} over Bluetooth")
         try:
             await self.client.start_notify(ble_tx_char, self._reply)
         except Exception as error:  # older firmware may not offer answers: sending still works
             print(f"(No answers from the robot over Bluetooth: {error})")
+
+    def _lost(self, _client):
+        print("Bluetooth: lost the robot. Reconnecting by itself...")
+
+    async def _reconnect(self):
+        """The connection dropped (robot restarted, out of range...): connect again, at most every 3 seconds."""
+        loop = asyncio.get_running_loop()
+        if loop.time() < self.next_try:
+            return False
+        self.next_try = loop.time() + 3
+        try:
+            await self._open()
+        except Exception as error:
+            print(f"Bluetooth: reconnecting failed ({error}). Is the Bittle on? Trying again...")
+            return False
+        self.fresh = True
+        return True
 
     def _reply(self, _sender, data):
         text = bytes(data).decode(errors="replace").strip()
@@ -492,6 +558,8 @@ class BleRobot:
         """Send one command; True if the robot confirmed it."""
         if DEBUG:
             print("->", text)
+        if not self.client.is_connected and not await self._reconnect():
+            return False
         data = (text + "\n").encode()
         for start in range(0, len(data), self.chunk):
             try:
@@ -537,7 +605,10 @@ class StudioRobot:
 
     async def send(self, text):
         parts = text.split()
-        if parts[0] != "i":  # the simulator only needs the joint angles
+        if parts[0].startswith("k"):  # a gait or posture (easy mode: kwkF, ktrF, kvtL, kup...): the Studio plays it
+            await asyncio.to_thread(self._call, "/api/skill", {"command": text})
+            return
+        if parts[0] != "i":  # otherwise the simulator only needs the joint angles
             return
         pose = {}
         for servo, angle in zip(parts[1::2], parts[2::2]):
@@ -561,10 +632,20 @@ async def robot_loop(game, robot):
         game.changed.clear()
         while game.pending:
             await robot.send(game.pending.pop(0))
-        cmd = glide.step(game.command(), asyncio.get_running_loop().time())
+        cmd = game.command()
+        if not cmd.startswith("i"):
+            glide = Glide(MOVE_S)  # easy mode runs the robot's own gaits; the legs start fresh afterwards
+        elif last and not last.startswith("i") and last != EASY_WALK["stop"]:
+            await robot.send(EASY_WALK["stop"])  # from a gait back to moving the legs: stand still first
+            await asyncio.sleep(0.5)
+        cmd = glide.step(cmd, asyncio.get_running_loop().time())
         if cmd != last:
             await robot.send(cmd)
             last = cmd
+        if getattr(robot, "fresh", False):  # Bluetooth came back: send everything again
+            robot.fresh = False
+            last = None
+            game.changed.set()
         await asyncio.sleep(1 / SEND_RATE_HZ)
 
 
@@ -667,6 +748,16 @@ async def websocket(request):
                           "RECOGNIZE: no colour from the camera (is the ESP32 camera on, on the same hotspot?)")
                     if rgb is None:
                         await toast(game, both, "No colour from the camera")
+            elif data.get("type") == "walk" and role == "walk":  # easy mode: the walk stick
+                if data.get("gait") in EASY_WALK:
+                    game.drive["walk"] = data["gait"]
+                    game.changed.set()
+            elif data.get("type") == "turn" and role == "turn":  # easy mode: the turn stick (None = straight)
+                if data.get("dir") in (None, *EASY_TURN):
+                    game.drive["turn"] = data.get("dir")
+                    game.changed.set()
+            elif data.get("type") == "mode" and ws in game.seats:  # the EASY / HARD toggle
+                game.set_mode(data.get("mode"))
             elif data.get("type") == "reset":
                 game.reset()
             # Kameleon GO! round (horizontal page)
@@ -688,6 +779,10 @@ async def websocket(request):
             game.players[role].discard(ws)
             for name in ROLES[role]:  # put the leaving player's feet down
                 game.legs[name]["lift"] = 0.0
+            if role == "walk":  # and stop what their stick asked for
+                game.drive["walk"] = "stop"
+            elif role == "turn":
+                game.drive["turn"] = None
             game.changed.set()
             print(f"A player left ({role})")
             await broadcast(game)
@@ -790,7 +885,15 @@ def local_ips():
     return ips or ["127.0.0.1"]
 
 
+def quiet_disconnects(loop, context):
+    """Windows prints a long ConnectionResetError each time a phone closes the page: that is normal, hide it."""
+    if isinstance(context.get("exception"), ConnectionResetError):
+        return
+    loop.default_exception_handler(context)
+
+
 async def main():
+    asyncio.get_running_loop().set_exception_handler(quiet_disconnects)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     link = parser.add_mutually_exclusive_group(required=True)
     link.add_argument("--serial", metavar="PORT", help="USB serial port, e.g. COM5 or /dev/ttyUSB0")

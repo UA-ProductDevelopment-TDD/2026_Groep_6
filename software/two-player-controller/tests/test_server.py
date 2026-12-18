@@ -79,7 +79,7 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(screen, page)
         self.assertIn('rel="manifest"', page)
         self.assertIn('class="ghost"', page)  # the walking guide: ghost knobs on the sliders
-        self.assertIn("function guideSteps", page)
+        self.assertIn("function ghostAt", page)  # the ghosts move to the laptop's shared beat
         self.assertIn("requestFullscreen", page)  # on a phone every tap asks for fullscreen until it is
         self.assertEqual(response.headers.get("Cache-Control"), "no-cache")
         self.assertRegex(page, r'src="/img/coin\.png\?v=\d+"')  # a changed picture gets a new address (iPhones)
@@ -338,10 +338,10 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
     async def test_start_gives_seats_1_and_2_then_full(self):
         (a, n1), (b, n2), (c, n3) = await self.press_start(), await self.press_start(), await self.press_start()
         self.assertEqual((n1, n2, n3), (1, 2, None))
-        await a.send_str(json.dumps({"type": "pick", "split": "diagonal"}))
+        await a.send_str(json.dumps({"type": "pick", "split": "hard"}))
         status = await self.latest_status(c)  # phones without a seat or role also get updates
         self.assertEqual(status["round"]["seats"], [1, 2])
-        self.assertEqual(status["round"]["picked"], "diagonal")
+        self.assertEqual(status["round"]["picked"], "hard")
         await a.close()
         await asyncio.sleep(0.1)
         _, again = await self.press_start(wish=1)  # the seat is free again
@@ -349,23 +349,84 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_pick_and_confirm_start_the_round(self):
         (a, _), = [await self.press_start()]
-        await a.send_str(json.dumps({"type": "pick", "split": "diagonal"}))
+        await a.send_str(json.dumps({"type": "pick", "split": "hard"}))
         await a.send_str(json.dumps({"type": "confirm"}))
         status = await self.latest_status(a)
-        self.assertEqual(status["round"]["picked"], "diagonal")
+        self.assertEqual(status["round"]["picked"], "hard")
         self.assertIsNone(status["round"]["split"])  # one player alone can't start
         b, _ = await self.press_start()
         await b.send_str(json.dumps({"type": "confirm"}))  # either player may confirm
         status = await self.latest_status(b)
-        self.assertEqual(status["round"]["split"], "diagonal")
+        self.assertEqual(status["round"]["split"], "hard")
         self.assertAlmostEqual(status["round"]["remaining"], server.GAME_S, delta=1)
-        self.assertEqual(server.SPLITS["diagonal"], ["diag1", "diag2"])  # player 1 gets diag1, player 2 diag2
+        self.assertEqual(server.SPLITS["hard"], ["diag1", "diag2"])  # player 1 gets diag1, player 2 diag2
+
+    async def test_easy_mode_walk_and_turn_sticks_send_gaits(self):
+        a, _ = await self.press_start()
+        b, _ = await self.press_start()
+        await a.send_str(json.dumps({"type": "pick", "split": "easy"}))
+        await a.send_str(json.dumps({"type": "confirm"}))
+        await self.latest_status(a)
+        self.assertEqual(server.SPLITS["easy"], ["walk", "turn"])  # player 1 walks, player 2 turns
+        await a.send_str(json.dumps({"type": "join", "role": "walk"}))
+        await b.send_str(json.dumps({"type": "join", "role": "turn"}))
+        await self.latest_status(a)
+        await self.latest_status(b)
+        self.assertEqual(self.game.command(), "kup")  # sticks at rest: stand
+        await b.send_str(json.dumps({"type": "walk", "gait": "trot"}))  # the turner can't walk
+        await a.send_str(json.dumps({"type": "walk", "gait": "walk"}))
+        await self.latest_status(a)
+        self.assertEqual(self.game.command(), "kwkF")
+        await b.send_str(json.dumps({"type": "turn", "dir": "left"}))
+        status = await self.latest_status(b)
+        self.assertEqual(self.game.command(), "kvtL")  # turning wins while the stick is held
+        self.assertEqual(status["round"]["drive"], {"walk": "walk", "turn": "left"})
+        await b.send_str(json.dumps({"type": "turn", "dir": None}))
+        await self.latest_status(b)
+        await a.send_str(json.dumps({"type": "walk", "gait": "trot"}))
+        await self.latest_status(a)
+        self.assertEqual(self.game.command(), "ktrF")
+
+    async def test_mode_toggle_switches_both_phones_and_stops_the_robot(self):
+        a, _ = await self.press_start()
+        b, _ = await self.press_start()
+        await a.send_str(json.dumps({"type": "pick", "split": "easy"}))
+        await a.send_str(json.dumps({"type": "confirm"}))
+        await self.latest_status(a)
+        self.game.drive["walk"] = "trot"
+        await b.send_str(json.dumps({"type": "mode", "mode": "hard"}))
+        status = await self.latest_status(a)
+        self.assertEqual(status["round"]["split"], "hard")
+        self.assertEqual(self.game.drive, {"walk": "stop", "turn": None})
+        self.assertTrue(self.game.command().startswith("i "))  # hard: the legs again
+        await a.send_str(json.dumps({"type": "mode", "mode": "easy"}))
+        status = await self.latest_status(b)
+        self.assertEqual(status["round"]["split"], "easy")
+        self.assertEqual(self.game.command(), "kup")
+
+    async def test_walking_guide_beat_is_shared_and_starts_with_the_round(self):
+        a, _ = await self.press_start()
+        b, _ = await self.press_start()
+        status = await self.latest_status(a)
+        self.assertIsNone(status["guide"]["start"])  # no round yet: no ghosts
+        await a.send_str(json.dumps({"type": "pick", "split": "hard"}))
+        await a.send_str(json.dumps({"type": "confirm"}))
+        status_a, status_b = await self.latest_status(a), await self.latest_status(b)
+        guide = status_a["guide"]
+        self.assertEqual(guide["start"], status_b["guide"]["start"])  # both phones get the same beat
+        self.assertAlmostEqual(guide["now"] - guide["start"], 0, delta=1)
+        self.assertEqual(guide["period"], server.GUIDE_PERIOD_S)
+        self.assertEqual(set(guide["phase"]), set(server.LEGS))
+        # diagonal partners step together, the two pairs half a beat apart (a chameleon's walk)
+        self.assertEqual(guide["phase"]["FL"], guide["phase"]["BR"])
+        self.assertEqual(guide["phase"]["FR"], guide["phase"]["BL"])
+        self.assertAlmostEqual(abs(guide["phase"]["FL"] - guide["phase"]["FR"]), 0.5)
 
     async def test_time_up_ends_the_round_and_again_goes_back_to_the_menu(self):
         with mock.patch.object(server, "GAME_S", 0.2):
             a, _ = await self.press_start()
             b, _ = await self.press_start()
-            await a.send_str(json.dumps({"type": "pick", "split": "front_back"}))
+            await a.send_str(json.dumps({"type": "pick", "split": "hard"}))
             await a.send_str(json.dumps({"type": "confirm"}))
             await self.latest_status(a)
             self.game.legs["FL"] = {"swing": 1.0, "lift": 1.0}
@@ -382,7 +443,7 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
     async def test_everyone_leaving_resets_the_round(self):
         a, _ = await self.press_start()
         b, _ = await self.press_start()
-        await a.send_str(json.dumps({"type": "pick", "split": "left_right"}))
+        await a.send_str(json.dumps({"type": "pick", "split": "easy"}))
         await a.send_str(json.dumps({"type": "confirm"}))
         await self.latest_status(a)
         await a.close()

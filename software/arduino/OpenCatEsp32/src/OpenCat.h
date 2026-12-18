@@ -549,6 +549,10 @@ int delayPrevious;
 int runDelay = delayMid;
 #define CHAMELEON_FRAME_DELAY 20  // extra ms per frame for the chameleon walk (kchmF/L/R, 2026 Groep 6): about twice as slow as other gaits
 
+#if defined CHAMELEON_TONGUE && !defined TONGUE_JOINT
+#define TONGUE_JOINT 2  // OpenCat joint index of the tongue servo (set it in OpenCatEsp32.ino)
+#endif
+
 #ifdef NYBBLE
 int8_t middleShift[] = {0, 15, 0, 0, -45, -45, -45, -45, 10, 10, -10, -10, -30, -30, 30, 30};
 #elif defined BITTLE

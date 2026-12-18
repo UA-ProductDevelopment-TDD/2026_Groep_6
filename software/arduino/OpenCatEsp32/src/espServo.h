@@ -132,6 +132,10 @@ void shutServos(byte id = PWM_NUM) {
   // ServoModel *model;
   if (id == PWM_NUM) {
     for (byte s = 0; s < PWM_NUM; s++) {  // PWM_NUM
+#ifdef CHAMELEON_TONGUE
+      if (s == TONGUE_JOINT)  // "d" / rest: the tongue keeps its position (it only listens to "y")
+        continue;
+#endif
 #ifdef ESP_PWM
       /* the following method can shut down the servos.
        however, because a single Timer is divided to generate four PWMs, there's random noise when the PWM transits to zero.

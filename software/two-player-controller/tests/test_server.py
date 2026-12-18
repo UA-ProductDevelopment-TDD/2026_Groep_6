@@ -74,10 +74,18 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/horizontal")
         self.assertEqual(response.status, 200)
         page = await response.text()
-        self.assertIn("BITE", page)
-        self.assertIn('id="guideBtn"', page)  # the walking guide (ghost thumbs) replaced the WALK button
-        self.assertNotIn("SHOOT", page)
+        self.assertIn("Kameleon GO!", page)
+        for screen in ('id="start"', 'id="choose"', 'id="play"', 'id="end"', ">BITE<", "START</button>", ">END<"):
+            self.assertIn(screen, page)
         self.assertIn('rel="manifest"', page)
+        self.assertIn('class="ghost"', page)  # the walking guide: ghost knobs on the sliders
+        self.assertIn("function ghostAt", page)  # the ghosts move to the laptop's shared beat
+        self.assertIn("requestFullscreen", page)  # on a phone every tap asks for fullscreen until it is
+        self.assertEqual(response.headers.get("Cache-Control"), "no-cache")
+        self.assertRegex(page, r'src="/img/coin\.png\?v=\d+"')  # a changed picture gets a new address (iPhones)
+        picture = await self.client.get("/img/coin.png?v=1")  # pictures too, so a changed button shows after a reload
+        self.assertEqual(picture.status, 200)
+        self.assertEqual(picture.headers.get("Cache-Control"), "no-cache")
         response = await self.client.get("/manifest.webmanifest")
         self.assertEqual(response.status, 200)
         manifest = json.loads(await response.text())
@@ -101,13 +109,19 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         await ws.close()
 
     async def latest_status(self, ws):
-        """The newest status, skipping older ones that other players' moves sent to this phone too."""
-        status = await self.receive_status(ws)
+        """The newest status, skipping older ones that other players' moves sent to this phone too
+        (and other messages, like a toast)."""
+        status = None
+        while status is None:
+            msg = await asyncio.wait_for(ws.receive_json(), timeout=2)
+            status = msg if msg["type"] == "status" else None
         while True:
             try:
-                status = await asyncio.wait_for(ws.receive_json(), timeout=0.1)
+                msg = await asyncio.wait_for(ws.receive_json(), timeout=0.1)
             except asyncio.TimeoutError:
                 return status
+            if msg["type"] == "status":
+                status = msg
 
     async def join(self, role):
         ws = await self.client.ws_connect("/ws")
@@ -171,7 +185,8 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         await self.bite(front)
         status = await self.bite(back)
         self.assertFalse(self.game.biting)
-        self.assertEqual(status["camouflage"], {"done": False, "camera": True, "needed": True})
+        self.assertEqual({k: status["camouflage"][k] for k in ("done", "camera", "needed")},
+                         {"done": False, "camera": True, "needed": True})
 
     async def test_camera_colour_alone_changes_nothing(self):
         reply = await self.camera([255, 110.4, 300])
@@ -180,11 +195,15 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.game.colour)
         self.assertEqual(self.game.pending, [])
 
+    async def recognize_both(self, first, second):
+        await self.recognize(first)
+        return await self.recognize(second)
+
     async def test_recognize_takes_the_camera_colour(self):
-        front = await self.join("front")
+        front, back = await self.join("front"), await self.join("back")
         await self.camera([0, 0, 255])
         await self.camera([0, 200, 0])              # the camera now sees green
-        msgs = await self.recognize(front)
+        msgs = await self.recognize_both(front, back)
         self.assertTrue(self.game.camouflaged)
         self.assertEqual(self.game.colour, [0, 200, 0])
         self.assertEqual(self.game.pending, ["v 0 200 0"])  # the LEDs on the Bittle
@@ -193,12 +212,73 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(status["camouflage"]["done"])
         await self.camera([255, 0, 0])              # the camera sees something else...
         self.assertEqual(self.game.colour, [0, 200, 0])  # ...but the chameleon waits for the next RECOGNIZE
-        await self.recognize(front)
+        await self.recognize_both(back, front)
         self.assertEqual(self.game.pending, ["v 255 0 0"])  # only the newest colour goes to the robot
 
-    async def test_recognize_without_camera(self):
-        front = await self.join("front")
+    async def test_recognize_alone_waits_for_the_partner(self):
+        front, back = await self.join("front"), await self.join("back")
+        await self.camera([0, 200, 0])
         msgs = await self.recognize(front)
+        self.assertIn("Waiting for your partner to press RECOGNIZE", [m.get("text") for m in msgs])
+        partner = []
+        while True:
+            try:
+                partner.append(await asyncio.wait_for(back.receive_json(), timeout=0.2))
+            except asyncio.TimeoutError:
+                break
+        self.assertIn("Your partner pressed RECOGNIZE: press it too!", [m.get("text") for m in partner])
+        self.assertEqual([m for m in msgs if m["type"] == "status"][-1]["camouflage"]["waiting"], ["front"])
+        self.assertFalse(self.game.camouflaged)
+        self.assertIsNone(self.game.colour)
+
+    async def test_recognize_presses_too_far_apart(self):
+        front, back = await self.join("front"), await self.join("back")
+        await self.camera([0, 200, 0])
+        await self.recognize(front)
+        self.game.recognize_time["front"] -= server.RECOGNIZE_WINDOW_S + 1  # the partner was too late
+        await self.recognize(back)
+        self.assertFalse(self.game.camouflaged)
+
+    async def test_recognize_takes_one_photo_from_the_esp32_camera(self):
+        class FakeStillCamera:
+            photos = 0
+
+            def ready(self):
+                return True
+
+            async def still(self):
+                FakeStillCamera.photos += 1
+                return [10, 20, 230]
+
+        self.game.still_camera = FakeStillCamera()
+        front, back = await self.join("front"), await self.join("back")
+        self.assertTrue(self.game.camera_on())  # RECOGNIZE is not grey, without taking a photo
+        await self.recognize(front)
+        self.assertEqual(FakeStillCamera.photos, 0)  # no photo until both pressed
+        await self.recognize(back)
+        self.assertEqual(FakeStillCamera.photos, 1)  # exactly one photo
+        self.assertEqual(self.game.colour, [10, 20, 230])
+        self.assertTrue(self.game.camouflaged)
+
+    async def test_recognize_when_the_esp32_camera_is_away(self):
+        class DeadCamera:
+            def ready(self):
+                return True
+
+            async def still(self):
+                raise OSError("not reachable")
+
+        self.game.still_camera = DeadCamera()
+        front, back = await self.join("front"), await self.join("back")
+        await self.recognize(front)
+        msgs = await self.recognize(back)
+        self.assertIn("No colour from the camera", [m.get("text") for m in msgs])
+        self.assertFalse(self.game.camouflaged)
+
+    async def test_recognize_without_camera(self):
+        front, back = await self.join("front"), await self.join("back")
+        await self.recognize(front)
+        msgs = await self.recognize(back)
         self.assertIn("toast", [m["type"] for m in msgs])  # the phone says there is no camera colour
         self.assertFalse(self.game.camouflaged)
         self.assertEqual(self.game.pending, [])
@@ -207,7 +287,7 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         front = await self.join("front")
         await self.camera([255, 0, 0])
         self.game.seen_at -= server.CAMERA_TIMEOUT_S + 1  # the camera program stopped
-        await self.recognize(front)
+        await self.recognize_both(front, await self.join("back"))
         self.assertFalse(self.game.camouflaged)
 
     async def test_recognize_needs_a_role(self):
@@ -232,13 +312,145 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         for path in ("/", "/horizontal"):
             with self.subTest(page=path):
                 page = await (await self.client.get(path)).text()
-                self.assertIn('id="recognize"', page)
+                button = 'id="recognize"' if path == "/" else 'id="camoBtn"'  # game page: "camouflage"
+                self.assertIn(button, page)
                 self.assertIn("type:'recognize'", page)
                 self.assertNotIn("swatch", page)
                 self.assertNotIn("palette", page)
         horizontal = await (await self.client.get("/horizontal")).text()
+        self.assertIn("msg.colour", horizontal)      # the game page has no test buttons, but shows the colour
+        self.assertNotIn('id="colours"', horizontal)
         self.assertIn("msg.camouflage", horizontal)  # BITE shows when it is locked
+        self.assertIn('id="camoBtn"', horizontal)    # and "camouflage" on the chameleon is a button
+        self.assertIn("type:'recognize'", horizontal)
         self.assertIn("drawTongue", horizontal)      # and the drawn tongue shoots out on a bite
+
+    # ---------------- Kameleon GO! rounds (horizontal page) ----------------
+    async def press_start(self, wish=None):
+        ws = await self.client.ws_connect("/ws")
+        await self.receive_status(ws)
+        await ws.send_str(json.dumps({"type": "ready", "player": wish}))
+        seat = await asyncio.wait_for(ws.receive_json(), timeout=2)
+        self.assertEqual(seat["type"], "seat")
+        await self.latest_status(ws)
+        return ws, seat["player"]
+
+    async def test_start_gives_seats_1_and_2_then_full(self):
+        (a, n1), (b, n2), (c, n3) = await self.press_start(), await self.press_start(), await self.press_start()
+        self.assertEqual((n1, n2, n3), (1, 2, None))
+        await a.send_str(json.dumps({"type": "pick", "split": "hard"}))
+        status = await self.latest_status(c)  # phones without a seat or role also get updates
+        self.assertEqual(status["round"]["seats"], [1, 2])
+        self.assertEqual(status["round"]["picked"], "hard")
+        await a.close()
+        await asyncio.sleep(0.1)
+        _, again = await self.press_start(wish=1)  # the seat is free again
+        self.assertEqual(again, 1)
+
+    async def test_pick_and_confirm_start_the_round(self):
+        (a, _), = [await self.press_start()]
+        await a.send_str(json.dumps({"type": "pick", "split": "hard"}))
+        await a.send_str(json.dumps({"type": "confirm"}))
+        status = await self.latest_status(a)
+        self.assertEqual(status["round"]["picked"], "hard")
+        self.assertIsNone(status["round"]["split"])  # one player alone can't start
+        b, _ = await self.press_start()
+        await b.send_str(json.dumps({"type": "confirm"}))  # either player may confirm
+        status = await self.latest_status(b)
+        self.assertEqual(status["round"]["split"], "hard")
+        self.assertAlmostEqual(status["round"]["remaining"], server.GAME_S, delta=1)
+        self.assertEqual(server.SPLITS["hard"], ["diag1", "diag2"])  # player 1 gets diag1, player 2 diag2
+
+    async def test_easy_mode_walk_and_turn_sticks_send_gaits(self):
+        a, _ = await self.press_start()
+        b, _ = await self.press_start()
+        await a.send_str(json.dumps({"type": "pick", "split": "easy"}))
+        await a.send_str(json.dumps({"type": "confirm"}))
+        await self.latest_status(a)
+        self.assertEqual(server.SPLITS["easy"], ["walk", "turn"])  # player 1 walks, player 2 turns
+        await a.send_str(json.dumps({"type": "join", "role": "walk"}))
+        await b.send_str(json.dumps({"type": "join", "role": "turn"}))
+        await self.latest_status(a)
+        await self.latest_status(b)
+        self.assertEqual(self.game.command(), "kup")  # sticks at rest: stand
+        await b.send_str(json.dumps({"type": "walk", "gait": "trot"}))  # the turner can't walk
+        await a.send_str(json.dumps({"type": "walk", "gait": "walk"}))
+        await self.latest_status(a)
+        self.assertEqual(self.game.command(), "kwkF")
+        await b.send_str(json.dumps({"type": "turn", "dir": "left"}))
+        status = await self.latest_status(b)
+        self.assertEqual(self.game.command(), "kvtL")  # turning wins while the stick is held
+        self.assertEqual(status["round"]["drive"], {"walk": "walk", "turn": "left"})
+        await b.send_str(json.dumps({"type": "turn", "dir": None}))
+        await self.latest_status(b)
+        await a.send_str(json.dumps({"type": "walk", "gait": "trot"}))
+        await self.latest_status(a)
+        self.assertEqual(self.game.command(), "ktrF")
+
+    async def test_mode_toggle_switches_both_phones_and_stops_the_robot(self):
+        a, _ = await self.press_start()
+        b, _ = await self.press_start()
+        await a.send_str(json.dumps({"type": "pick", "split": "easy"}))
+        await a.send_str(json.dumps({"type": "confirm"}))
+        await self.latest_status(a)
+        self.game.drive["walk"] = "trot"
+        await b.send_str(json.dumps({"type": "mode", "mode": "hard"}))
+        status = await self.latest_status(a)
+        self.assertEqual(status["round"]["split"], "hard")
+        self.assertEqual(self.game.drive, {"walk": "stop", "turn": None})
+        self.assertTrue(self.game.command().startswith("i "))  # hard: the legs again
+        await a.send_str(json.dumps({"type": "mode", "mode": "easy"}))
+        status = await self.latest_status(b)
+        self.assertEqual(status["round"]["split"], "easy")
+        self.assertEqual(self.game.command(), "kup")
+
+    async def test_walking_guide_beat_is_shared_and_starts_with_the_round(self):
+        a, _ = await self.press_start()
+        b, _ = await self.press_start()
+        status = await self.latest_status(a)
+        self.assertIsNone(status["guide"]["start"])  # no round yet: no ghosts
+        await a.send_str(json.dumps({"type": "pick", "split": "hard"}))
+        await a.send_str(json.dumps({"type": "confirm"}))
+        status_a, status_b = await self.latest_status(a), await self.latest_status(b)
+        guide = status_a["guide"]
+        self.assertEqual(guide["start"], status_b["guide"]["start"])  # both phones get the same beat
+        self.assertAlmostEqual(guide["now"] - guide["start"], 0, delta=1)
+        self.assertEqual(guide["period"], server.GUIDE_PERIOD_S)
+        self.assertEqual(set(guide["phase"]), set(server.LEGS))
+        # diagonal partners step together, the two pairs half a beat apart (a chameleon's walk)
+        self.assertEqual(guide["phase"]["FL"], guide["phase"]["BR"])
+        self.assertEqual(guide["phase"]["FR"], guide["phase"]["BL"])
+        self.assertAlmostEqual(abs(guide["phase"]["FL"] - guide["phase"]["FR"]), 0.5)
+
+    async def test_time_up_ends_the_round_and_again_goes_back_to_the_menu(self):
+        with mock.patch.object(server, "GAME_S", 0.2):
+            a, _ = await self.press_start()
+            b, _ = await self.press_start()
+            await a.send_str(json.dumps({"type": "pick", "split": "hard"}))
+            await a.send_str(json.dumps({"type": "confirm"}))
+            await self.latest_status(a)
+            self.game.legs["FL"] = {"swing": 1.0, "lift": 1.0}
+            await asyncio.sleep(0.3)
+            status = await self.latest_status(b)  # the timer told the phones by itself
+            self.assertTrue(status["round"]["over"])
+            self.assertEqual(self.game.legs["FL"], {"swing": 0.0, "lift": 0.0})  # all feet down
+            await b.send_str(json.dumps({"type": "again"}))
+            status = await self.latest_status(a)
+            self.assertFalse(status["round"]["over"])
+            self.assertIsNone(status["round"]["split"])
+            self.assertIsNone(status["round"]["picked"])
+
+    async def test_everyone_leaving_resets_the_round(self):
+        a, _ = await self.press_start()
+        b, _ = await self.press_start()
+        await a.send_str(json.dumps({"type": "pick", "split": "easy"}))
+        await a.send_str(json.dumps({"type": "confirm"}))
+        await self.latest_status(a)
+        await a.close()
+        await b.close()
+        await asyncio.sleep(0.1)
+        self.assertIsNone(self.game.split)
+        self.assertEqual(self.game.seats, {})
 
     @staticmethod
     async def _noop():

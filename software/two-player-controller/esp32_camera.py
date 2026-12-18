@@ -21,9 +21,9 @@ from pathlib import Path
 
 CAMERA_LAST_NUMBER = 211  # the camera's fixed IP ends in this number (STATIC_IP_LAST in the camera sketch)
 # LED colour from the photo. Camera colours are dull and greyish; the LEDs should show the colour itself, bright
-# and vivid like "v red". So only the hue (which colour) is kept, the saturation is pushed up and the white part
-# is left out. Change these if the LEDs look wrong:
-VIVID = 4.0          # how much more vivid than the camera sees: 1 = as seen (washed out), higher = purer colour
+# and vivid like "v red". So only the hue (which colour) is kept, and the white part is left out completely.
+# Change these if the LEDs look wrong:
+LED_SATURATION = 1.0  # 1 = pure colour without any white, lower = softer (more white mixed in)
 GREY_LIMIT = 0.10    # objects with less colour than this (0-1) count as grey/white/black
 GREY_LED = [60, 60, 60]  # LED colour for a grey/white object (dim white); [0, 0, 0] = LEDs off
 
@@ -83,8 +83,7 @@ def vivid(rgb):
     h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
     if s < GREY_LIMIT or max(rgb) - min(rgb) < 12:
         return list(GREY_LED)
-    s = min(1.0, (s - GREY_LIMIT) / (1 - GREY_LIMIT) * VIVID)
-    return [int(round(c * 255)) for c in colorsys.hsv_to_rgb(h, s, 1.0)]
+    return [int(round(c * 255)) for c in colorsys.hsv_to_rgb(h, LED_SATURATION, 1.0)]
 
 
 class StillCamera:

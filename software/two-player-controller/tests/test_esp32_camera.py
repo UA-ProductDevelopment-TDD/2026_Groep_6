@@ -48,6 +48,8 @@ class AddressTest(unittest.TestCase):
         r, g, b = esp32_camera.vivid([90, 110, 160])    # greyish blue
         self.assertEqual(b, 255)
         self.assertLess(r, 60)
+        for seen in ([200, 177, 174], [173, 131, 149]):  # very pale red, and a pink wallet in a real photo
+            self.assertEqual((max(esp32_camera.vivid(seen)), min(esp32_camera.vivid(seen))), (255, 0))  # no white
 
     def test_grey_stays_grey(self):
         self.assertEqual(esp32_camera.vivid([128, 130, 127]), esp32_camera.GREY_LED)

@@ -60,6 +60,7 @@
 #define HOSTNAME         "bittle-cam"   // -> http://bittle-cam.local
 #define STATIC_IP_LAST   211            // fixed IP: <hotspot network>.211, e.g. 192.168.236.211
                                         // (the two-player server looks there). 0 = let the hotspot choose
+#include "static_ip.h"                  // useStaticIP(), shared with CameraWebServer
 
 // ------------------ XIAO ESP32-S3 Sense camera pins -------------------
 #define PWDN_GPIO_NUM  -1
@@ -339,28 +340,6 @@ void startWebServer() {
     httpd_register_uri_handler(streamServer, &stream);
 }
 
-// Fixed IP address: the same network as the hotspot, but always ending in STATIC_IP_LAST, so the laptop
-// always finds the camera at the same address. First connect normally to learn the hotspot's network (phone
-// hotspots pick their own numbers), then connect again with the fixed address.
-void useStaticIP(const char *ssid, const char *password) {
-  IPAddress gateway = WiFi.gatewayIP(), mask = WiFi.subnetMask(), dns = WiFi.dnsIP();
-  IPAddress ip(gateway[0], gateway[1], gateway[2], STATIC_IP_LAST);
-  if (ip == WiFi.localIP()) return;  // already has it
-  WiFi.disconnect();
-  delay(200);
-  WiFi.config(ip, gateway, mask, dns);
-  WiFi.begin(ssid, password);
-  for (int i = 0; i < 30 && WiFi.status() != WL_CONNECTED; i++) delay(500);
-  if (WiFi.status() != WL_CONNECTED) {  // fixed address refused: back to a normal (changing) address
-    Serial.println("Fixed IP did not work, using the address the hotspot gives.");
-    WiFi.disconnect();
-    delay(200);
-    WiFi.config(INADDR_NONE, INADDR_NONE, INADDR_NONE);
-    WiFi.begin(ssid, password);
-    for (int i = 0; i < 30 && WiFi.status() != WL_CONNECTED; i++) delay(500);
-  }
-}
-
 void startWiFi() {
   WiFi.setHostname(HOSTNAME);
   if (strlen(WIFI_SSID) > 0) {
@@ -373,7 +352,7 @@ void startWiFi() {
     }
     Serial.println();
   }
-  if (WiFi.status() == WL_CONNECTED && STATIC_IP_LAST > 0) useStaticIP(WIFI_SSID, WIFI_PASSWORD);
+  if (WiFi.status() == WL_CONNECTED) useStaticIP(WIFI_SSID, WIFI_PASSWORD);  // see static_ip.h
   if (WiFi.status() == WL_CONNECTED) {
     WiFi.setSleep(false);  // smoother video
     Serial.printf("WiFi connected. Open http://%s/  (or http://%s.local/)\n",

@@ -144,8 +144,7 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_bite_together_shoots_the_tongue_not_the_head(self):
         self.game.camouflaged = True
-        with mock.patch.object(server, "TONGUE_S", 0.2), mock.patch.object(server, "BITE_COOLDOWN_S", 0.1), \
-                mock.patch.object(server, "SIT_S", 0.0):
+        with mock.patch.object(server, "TONGUE_S", 0.2), mock.patch.object(server, "BITE_COOLDOWN_S", 0.1):
             front, back = await self.join("front"), await self.join("back")
             await self.bite(front)
             status = await self.bite(back)
@@ -157,50 +156,55 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.3)
             self.assertFalse(self.game.biting)
 
-    async def test_bite_sits_down_before_the_tongue(self):
-        self.game.camouflaged = True
-        with mock.patch.object(server, "SIT_S", 0.3), mock.patch.object(server, "TONGUE_S", 0.5), \
-                mock.patch.object(server, "BITE_COOLDOWN_S", 0.1):
-            front, back = await self.join("front"), await self.join("back")
-            await self.bite(front)
-            status = await self.bite(back)
-            # first the robot sits, the tongue is not out yet
-            self.assertEqual(self.game.command(), server.SIT_COMMAND)
-            self.assertTrue(status["bite"]["sitting"])
-            self.assertFalse(self.game.biting)
-            self.assertNotIn(server.TONGUE_COMMAND, self.game.pending)
-            self.assertFalse(self.game.press_bite(object(), "front", True, self._noop))  # no second bite meanwhile
-            await asyncio.sleep(0.35)
-            # seated: now the tongue comes out, and the robot keeps sitting afterwards
-            self.assertTrue(self.game.biting)
-            self.assertIn(server.TONGUE_COMMAND, self.game.pending)
-            await asyncio.sleep(0.5)
-            self.assertFalse(self.game.biting)
-            self.assertEqual(self.game.command(), server.SIT_COMMAND)
+    async def test_recognize_rests_first_then_the_leds_change(self):
+        class FakeRobot:
+            sent = []
 
-    async def test_walking_stands_the_robot_up_again(self):
+            async def connect(self):
+                pass
+
+            async def send(self, text):
+                self.sent.append(text)
+
+        robot = FakeRobot()
+        loop_task = asyncio.create_task(server.robot_loop(self.game, robot))
+        await asyncio.sleep(0.5)  # start commands and the starting stance
+        self.game.camera_colour([255, 0, 0])
+        self.assertEqual(await self.game.recognize(), [255, 0, 0])
+        self.assertTrue(self.game.resting)
+        self.assertTrue(self.game.camouflaged)  # BITE works while it rests
+        await asyncio.sleep(0.3)
+        loop_task.cancel()
+        after = robot.sent[robot.sent.index(server.REST_COMMAND):]
+        self.assertEqual(after[:2], [server.REST_COMMAND, "v 255 0 0"])  # lie down, then the colour
+        self.assertEqual(after.count(server.REST_COMMAND), 1)
+
+    async def test_walking_stands_the_robot_up_and_locks_bite(self):
         # hard mode: a leg slider that moves stands the robot up; the same values again do not
-        self.game.seated = True
+        self.game.resting = self.game.camouflaged = True
+        self.game.colour = [255, 0, 0]
         front = await self.join("front")
         leg = server.ROLES["front"][0]
         await front.send_str(json.dumps({"type": "leg", "leg": leg, **self.game.legs[leg]}))
-        await self.latest_status(front)
-        self.assertTrue(self.game.seated)
+        status = await self.latest_status(front)
+        self.assertTrue(status["bite"]["resting"])
+        self.assertEqual(self.game.command(), server.REST_COMMAND)
         await front.send_str(json.dumps({"type": "leg", "leg": leg, "swing": 0.5, "lift": 0.0}))
         status = await self.latest_status(front)
-        self.assertFalse(self.game.seated)
-        self.assertFalse(status["bite"]["sitting"])
+        self.assertFalse(status["bite"]["resting"])
         self.assertTrue(self.game.command().startswith("i "))
-        # easy mode: the walk stick on "stop" keeps sitting, walking or turning stands up
-        self.game.split, self.game.seated = "easy", True
+        self.assertFalse(status["camouflage"]["done"])   # BITE locked until the next RECOGNIZE...
+        self.assertEqual(status["colour"], [255, 0, 0])  # ...but the LEDs keep their colour
+        # easy mode: the walk stick on "stop" keeps resting, walking or turning stands up
+        self.game.split, self.game.resting = "easy", True
         walk, turn = await self.join("walk"), await self.join("turn")
         await walk.send_str(json.dumps({"type": "walk", "gait": "stop"}))
         await self.latest_status(walk)
-        self.assertEqual(self.game.command(), server.SIT_COMMAND)
+        self.assertEqual(self.game.command(), server.REST_COMMAND)
         await walk.send_str(json.dumps({"type": "walk", "gait": "walk"}))
         await self.latest_status(walk)
         self.assertEqual(self.game.command(), server.EASY_WALK["walk"])
-        self.game.seated = True
+        self.game.resting = True
         await turn.send_str(json.dumps({"type": "turn", "dir": "left"}))
         await self.latest_status(turn)
         self.assertEqual(self.game.command(), server.EASY_TURN["left"])
@@ -211,7 +215,7 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         await self.bite(front)
         await self.bite(front, pressed=False)  # a quick tap...
         await self.bite(back)                  # ...and the partner taps right after
-        self.assertTrue(self.game.biting or self.game.bite_starting)
+        self.assertTrue(self.game.biting)
 
     # ---------------- camera colour and RECOGNIZE ----------------
     async def camera(self, rgb):

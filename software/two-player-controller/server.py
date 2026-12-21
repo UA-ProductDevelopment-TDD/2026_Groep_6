@@ -74,20 +74,20 @@ BITE_EXTRA_COMMANDS = []  # extra commands sent when the bite starts, e.g. ["b 2
                           # (the firmware keeps the beeper silent with the tongue servo, see sound.h)
 BITE_WINDOW_S = 0.5    # how close together the two presses must be
 BITE_COOLDOWN_S = 1.0  # rest time after the tongue before BITE works again
-# Before the tongue shoots out, the chameleon takes a seat: the server sends SIT_COMMAND (the Bittle's own "sit"
-# posture) and waits SIT_S seconds, so the robot sits still when the tongue comes out. It keeps sitting until a
-# player starts walking again (easy: the walk or turn stick, hard: a leg slider); then it stands up by itself.
-# The tongue servo is not part of the sit posture (the firmware skips it, see src/chameleonTongue.h).
-SIT_COMMAND = "ksit"
-SIT_S = 1.0            # time the robot gets to sit down before the tongue comes out
 
+# Hunting: when RECOGNIZE takes a colour, the chameleon lies down first (REST_COMMAND, the Bittle's own "rest"
+# posture), then its LEDs take the colour. BITE only works while it rests. As soon as a player touches their
+# controls again (easy: the walk or turn stick, hard: a leg slider), it stands up and walks; BITE locks until the
+# next RECOGNIZE, and the LEDs keep their colour. The tongue servo is not part of any posture (the firmware skips
+# it, see src/chameleonTongue.h).
+REST_COMMAND = "krest"
 # Chameleon colour. RECOGNIZE only works when BOTH players of a pair press it (each on their own
 # phone, within RECOGNIZE_WINDOW_S of each other). Then the ESP32 camera (esp32_camera.py, built in) takes ONE
 # photo and the chameleon takes the colour in the middle of it. The camera takes no photos in between, so it
 # stays cool. Without the ESP32 camera (--no-camera), a camera program (webcam_to_leds.py --server, via
 # POST /api/colour) keeps sending the colour it sees, and RECOGNIZE takes the newest one. The server sends "v r g b" to the
 # Bittle (the chameleon LED command in the firmware, src/chameleonLed.h), the chameleon on the
-# phones takes the colour, and BITE (the tongue) unlocks.
+# phones takes the colour, and BITE (the tongue) unlocks while the robot rests (see REST_COMMAND).
 CHAMELEON_COMMAND = "v"
 CAMERA_TIMEOUT_S = 5.0        # a colour from a camera program older than this counts as "no camera"
 RECOGNIZE_WINDOW_S = 5.0      # how close together the two RECOGNIZE presses must be
@@ -210,9 +210,8 @@ class Game:
         self.bite_held = {}  # websocket -> role, while that player holds BITE
         self.bite_time = {}  # role -> time of its last BITE press
         self.biting = False  # the tongue is out
-        self.bite_starting = False  # both pressed BITE: the robot sits down, the tongue comes next
         self.bite_ready_at = 0.0
-        self.seated = False  # the robot sits (SIT_COMMAND) since the last bite, until a player walks again
+        self.resting = False  # the robot lies down (REST_COMMAND) after RECOGNIZE, until a player walks again
         self.colour = None      # chameleon LED colour as [r, g, b] (0-255), None = off
         self.seen = None        # the colour the camera sees right now
         self.seen_at = -99.0    # when the camera last sent it
@@ -326,8 +325,9 @@ class Game:
             return None
         if rgb is None:
             return None
-        self.set_colour(rgb)
-        self.camouflaged = True
+        self.resting = True  # the robot lies down first (robot_loop sends REST_COMMAND before the colour)...
+        self.set_colour(rgb)  # ...then the LEDs take the colour
+        self.camouflaged = True  # BITE works while it rests
         return self.colour
 
     def new_round(self):
@@ -357,38 +357,24 @@ class Game:
         self.bite_time[role] = now
         partner = PARTNER[role]
         together = partner in self.bite_held.values() or now - self.bite_time.get(partner, -99) <= BITE_WINDOW_S
-        locked = BITE_NEEDS_CAMOUFLAGE and not self.camouflaged  # RECOGNIZE wasn't pressed yet
-        if not together or locked or self.biting or self.bite_starting or now < self.bite_ready_at:
+        locked = BITE_NEEDS_CAMOUFLAGE and not self.camouflaged  # no RECOGNIZE yet, or the robot walks again
+        if not together or locked or self.biting or now < self.bite_ready_at:
             return False
         self.bite_time.clear()
-        sit_s = 0.0 if self.seated else SIT_S  # already sitting: the tongue comes out at once
-        self.bite_ready_at = now + sit_s + TONGUE_S + BITE_COOLDOWN_S
-        self.seated = True  # command() now asks for SIT_COMMAND
-        if sit_s:
-            self.bite_starting = True
-            self.changed.set()
-            asyncio.get_running_loop().create_task(self._sit_then_tongue(sit_s, on_change))
-        else:
-            self._shoot_tongue(on_change)
-        return True
-
-    async def _sit_then_tongue(self, sit_s, on_change):
-        await asyncio.sleep(sit_s)  # let the robot sit down first
-        self.bite_starting = False
-        self._shoot_tongue(on_change)
-        await on_change()  # the phones draw the tongue now
-
-    def _shoot_tongue(self, on_change):
         self.biting = True
+        self.bite_ready_at = now + TONGUE_S + BITE_COOLDOWN_S
         self.pending.extend(BITE_EXTRA_COMMANDS)
         self.pending.append(TONGUE_COMMAND)
         self.changed.set()
         asyncio.get_running_loop().create_task(self._tongue(on_change))
+        return True
 
     def stand_up(self):
-        """A player starts walking: the robot leaves its seat (command() gives the normal stance or gait again)."""
-        if self.seated:
-            self.seated = False
+        """A player touches their controls: the robot gets up and walks again (command() gives the normal stance or
+        gait). BITE locks until the next RECOGNIZE; the LEDs keep their colour."""
+        if self.resting:
+            self.resting = False
+            self.camouflaged = False
             self.changed.set()
 
     async def _tongue(self, on_change):
@@ -399,8 +385,8 @@ class Game:
         await on_change()  # so the BITE button lights up again
 
     def command(self):
-        if self.seated:  # sitting for (or after) the tongue, until a player walks again
-            return SIT_COMMAND
+        if self.resting:  # lying down after RECOGNIZE, until a player walks again
+            return REST_COMMAND
         if self.split == "easy":  # the robot walks by itself: one gait command
             turn = self.drive["turn"]
             return EASY_TURN[turn] if turn else EASY_WALK[self.drive["walk"]]
@@ -414,7 +400,7 @@ class Game:
         for leg in self.legs.values():
             leg.update(swing=0.0, lift=0.0)
         self.drive = {"walk": "stop", "turn": None}
-        self.seated = False
+        self.resting = False
         self.changed.set()
 
     def status(self):
@@ -455,7 +441,7 @@ class Game:
             "bite": {
                 "pressed": sorted(set(self.bite_held.values())),  # roles holding BITE right now
                 "active": self.biting,                            # the tongue is out
-                "sitting": self.seated,                           # the robot sits (before/after the tongue)
+                "resting": self.resting,                          # the robot lies down: BITE can strike
                 "cooldown": asyncio.get_running_loop().time() < self.bite_ready_at,
             },
         }
@@ -669,6 +655,9 @@ async def robot_loop(game, robot):
         if not glide.moving():  # nothing gliding: sleep until a phone changes something
             await game.changed.wait()
         game.changed.clear()
+        if game.resting and last != REST_COMMAND:  # RECOGNIZE: lie down first, then the LEDs (in pending) change
+            await robot.send(REST_COMMAND)
+            last = REST_COMMAND
         while game.pending:
             await robot.send(game.pending.pop(0))
         cmd = game.command()
@@ -776,7 +765,7 @@ async def websocket(request):
                     game.changed.set()
             elif data.get("type") == "bite" and role:
                 if game.press_bite(ws, role, bool(data.get("pressed")), lambda: broadcast(game)):
-                    print("Both players hit BITE: sit down, tongue out!")
+                    print("Both players hit BITE: tongue out!")
             elif data.get("type") == "recognize" and role:
                 if not game.press_recognize(role):
                     await toast(game, [ws], "Waiting for your partner to press RECOGNIZE")

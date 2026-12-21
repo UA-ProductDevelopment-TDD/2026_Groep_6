@@ -57,7 +57,9 @@ LIFT_DEGREES = 35       # how far the knee folds when the foot is fully lifted
 SEND_RATE_HZ = 15       # how often new angles go to the robot (max)
 MOVE_S = 0.4            # seconds a joint takes to glide from its old angle to a new one (0 = jump at once)
 MOVE_EASE = True        # True: start and stop softly (smoothstep), False: constant speed (plain lerp)
-START_COMMANDS = ["gb", "y in"]  # gyro balancing off, so the robot doesn't fight the players; tongue in (not biting)
+TONGUE_IN = "y in"  # tongue to its "in" position (not biting), see src/chameleonTongue.h
+START_COMMANDS = ["gb", TONGUE_IN]  # gyro balancing off, so the robot doesn't fight the players; tongue in
+# (send_start_commands sends TONGUE_IN once more a second later, and everything again after a Bluetooth reconnect)
 PARTNER = {"left": "right", "right": "left", "front": "back", "back": "front", "diag1": "diag2", "diag2": "diag1",
            "walk": "turn", "turn": "walk"}
 
@@ -652,11 +654,19 @@ class StudioRobot:
         await asyncio.to_thread(self._call, "/api/command", {"action": "pose", "pose": pose})
 
 
-async def robot_loop(game, robot):
-    await robot.connect()
+async def send_start_commands(robot):
+    """START_COMMANDS, then TONGUE_IN once more after a short wait: a command right after connecting can get lost,
+    and the tongue must be in before the game starts."""
     for cmd in START_COMMANDS:
         await robot.send(cmd)
         await asyncio.sleep(0.3)
+    await asyncio.sleep(1.0)
+    await robot.send(TONGUE_IN)
+
+
+async def robot_loop(game, robot):
+    await robot.connect()
+    await send_start_commands(robot)
     last = None
     glide = Glide(MOVE_S)
     game.changed.set()  # send the starting stance right away
@@ -678,6 +688,7 @@ async def robot_loop(game, robot):
             last = cmd
         if getattr(robot, "fresh", False):  # Bluetooth came back: send everything again
             robot.fresh = False
+            await send_start_commands(robot)  # the robot may have restarted: tongue in again, gyro off
             last = None
             game.changed.set()
         await asyncio.sleep(1 / SEND_RATE_HZ)

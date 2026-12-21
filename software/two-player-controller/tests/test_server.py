@@ -574,5 +574,19 @@ class BleSendTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(robot.last_angles), 8)
 
 
+class StartCommandsTest(unittest.IsolatedAsyncioTestCase):
+    async def test_tongue_goes_in_at_the_start(self):
+        sent = []
+
+        class FakeRobot:
+            async def send(self, text):
+                sent.append(text)
+
+        with mock.patch.object(asyncio, "sleep", mock.AsyncMock()):
+            await server.send_start_commands(FakeRobot())
+        self.assertIn("y in", sent[:len(server.START_COMMANDS)])  # with the first commands...
+        self.assertEqual(sent[-1], "y in")                        # ...and once more at the end, in case it got lost
+
+
 if __name__ == "__main__":
     unittest.main()

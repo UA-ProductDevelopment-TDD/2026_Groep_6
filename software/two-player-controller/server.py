@@ -59,7 +59,8 @@ MOVE_S = 0.4            # seconds a joint takes to glide from its old angle to a
 MOVE_EASE = True        # True: start and stop softly (smoothstep), False: constant speed (plain lerp)
 TONGUE_IN = "y in"  # tongue to its "in" position (not biting), see src/chameleonTongue.h
 START_COMMANDS = ["gb", TONGUE_IN]  # gyro balancing off, so the robot doesn't fight the players; tongue in
-# (send_start_commands sends TONGUE_IN once more a second later, and everything again after a Bluetooth reconnect)
+# (send_start_commands sends TONGUE_IN once more 3 seconds later, everything again after a Bluetooth reconnect,
+# and every round start sends TONGUE_IN too)
 PARTNER = {"left": "right", "right": "left", "front": "back", "back": "front", "diag1": "diag2", "diag2": "diag1",
            "walk": "turn", "turn": "walk"}
 
@@ -256,6 +257,7 @@ class Game:
             return False
         self.split, self.over = self.picked, False
         self.reset()
+        self.pending.append(TONGUE_IN)  # every round starts with the tongue in
         loop = asyncio.get_running_loop()
         self.round_end = loop.time() + GAME_S
         self._round_timer = loop.call_later(GAME_S, self._time_up)
@@ -660,7 +662,7 @@ async def send_start_commands(robot):
     for cmd in START_COMMANDS:
         await robot.send(cmd)
         await asyncio.sleep(0.3)
-    await asyncio.sleep(1.0)
+    await asyncio.sleep(3.0)  # the robot may still be starting up (it ignores commands until it is ready)
     await robot.send(TONGUE_IN)
 
 

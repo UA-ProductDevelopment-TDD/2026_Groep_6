@@ -58,9 +58,8 @@ SEND_RATE_HZ = 15       # how often new angles go to the robot (max)
 MOVE_S = 0.4            # seconds a joint takes to glide from its old angle to a new one (0 = jump at once)
 MOVE_EASE = True        # True: start and stop softly (smoothstep), False: constant speed (plain lerp)
 TONGUE_IN = "y in"  # tongue to its "in" position (not biting), see src/chameleonTongue.h
-START_COMMANDS = ["gb", TONGUE_IN]  # gyro balancing off, so the robot doesn't fight the players; tongue in
-# (send_start_commands sends TONGUE_IN once more 3 seconds later, everything again after a Bluetooth reconnect,
-# and every round start sends TONGUE_IN too)
+START_COMMANDS = ["gb"]  # gyro balancing off, so the robot doesn't fight the players
+TONGUE_IN_DELAY_S = 3.0  # once the Bittle is connected, wait this long (until it is ready), then send TONGUE_IN once
 PARTNER = {"left": "right", "right": "left", "front": "back", "back": "front", "diag1": "diag2", "diag2": "diag1",
            "walk": "turn", "turn": "walk"}
 
@@ -257,7 +256,6 @@ class Game:
             return False
         self.split, self.over = self.picked, False
         self.reset()
-        self.pending.append(TONGUE_IN)  # every round starts with the tongue in
         loop = asyncio.get_running_loop()
         self.round_end = loop.time() + GAME_S
         self._round_timer = loop.call_later(GAME_S, self._time_up)
@@ -657,13 +655,14 @@ class StudioRobot:
 
 
 async def send_start_commands(robot):
-    """START_COMMANDS, then TONGUE_IN once more after a short wait: a command right after connecting can get lost,
-    and the tongue must be in before the game starts."""
+    """START_COMMANDS, then the tongue in, once. Right after connecting the Bittle may still be starting up and
+    ignore commands, so TONGUE_IN waits TONGUE_IN_DELAY_S."""
     for cmd in START_COMMANDS:
         await robot.send(cmd)
         await asyncio.sleep(0.3)
-    await asyncio.sleep(3.0)  # the robot may still be starting up (it ignores commands until it is ready)
+    await asyncio.sleep(TONGUE_IN_DELAY_S)
     await robot.send(TONGUE_IN)
+    print("Tongue in")
 
 
 async def robot_loop(game, robot):
@@ -690,7 +689,6 @@ async def robot_loop(game, robot):
             last = cmd
         if getattr(robot, "fresh", False):  # Bluetooth came back: send everything again
             robot.fresh = False
-            await send_start_commands(robot)  # the robot may have restarted: tongue in again, gyro off
             last = None
             game.changed.set()
         await asyncio.sleep(1 / SEND_RATE_HZ)

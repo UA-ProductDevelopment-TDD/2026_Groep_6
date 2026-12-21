@@ -584,8 +584,8 @@ class StartCommandsTest(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(asyncio, "sleep", mock.AsyncMock()):
             await server.send_start_commands(FakeRobot())
-        self.assertIn("y in", sent[:len(server.START_COMMANDS)])  # with the first commands...
-        self.assertEqual(sent[-1], "y in")                        # ...and once more at the end, in case it got lost
+        self.assertEqual(sent.count("y in"), 1)  # once...
+        self.assertEqual(sent[-1], "y in")       # ...after the other start commands, when the Bittle is ready
 
 
 if __name__ == "__main__":

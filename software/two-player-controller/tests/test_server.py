@@ -180,6 +180,15 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after[:2], [server.REST_COMMAND, "v 255 0 0"])  # lie down, then the colour
         self.assertEqual(after.count(server.REST_COMMAND), 1)
 
+    async def test_bite_while_resting_moves_the_tongue_and_keeps_resting(self):
+        self.game.resting = self.game.camouflaged = True
+        front, back = await self.join("front"), await self.join("back")
+        await self.bite(front)
+        status = await self.bite(back)
+        self.assertTrue(status["bite"]["active"])
+        self.assertEqual(self.game.pending[-1], server.TONGUE_COMMAND)  # the tongue servo command goes out
+        self.assertEqual(self.game.command(), server.REST_COMMAND)      # and the robot keeps lying down
+
     async def test_walking_stands_the_robot_up_and_locks_bite(self):
         # hard mode: a leg slider that moves stands the robot up; the same values again do not
         self.game.resting = self.game.camouflaged = True

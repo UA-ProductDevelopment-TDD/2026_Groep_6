@@ -155,6 +155,71 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(self.game.press_bite(object(), "front", True, self._noop))
             await asyncio.sleep(0.3)
             self.assertFalse(self.game.biting)
+            self.assertEqual(self.game.pending[-1], server.TONGUE_IN)  # afterwards the tongue is sent back in
+
+    async def test_recognize_rests_first_then_the_leds_change(self):
+        class FakeRobot:
+            sent = []
+
+            async def connect(self):
+                pass
+
+            async def send(self, text):
+                self.sent.append(text)
+
+        robot = FakeRobot()
+        self.enterContext(mock.patch.object(server, "REST_S", 0.1))
+        loop_task = asyncio.create_task(server.robot_loop(self.game, robot))
+        await asyncio.sleep(0.5)  # start commands and the starting stance
+        self.game.camera_colour([255, 0, 0])
+        self.assertEqual(await self.game.recognize(), [255, 0, 0])
+        self.assertTrue(self.game.resting)
+        self.assertTrue(self.game.camouflaged)  # BITE works while it rests
+        await asyncio.sleep(0.3)
+        loop_task.cancel()
+        after = robot.sent[robot.sent.index(server.REST_COMMAND):]
+        self.assertEqual(after[:2], [server.REST_COMMAND, "v 255 0 0"])  # lie down, then the colour
+        self.assertEqual(after.count(server.REST_COMMAND), 1)
+
+    async def test_bite_while_resting_moves_the_tongue_and_keeps_resting(self):
+        self.game.resting = self.game.camouflaged = True
+        front, back = await self.join("front"), await self.join("back")
+        await self.bite(front)
+        status = await self.bite(back)
+        self.assertTrue(status["bite"]["active"])
+        self.assertEqual(self.game.pending[-1], server.TONGUE_COMMAND)  # the tongue servo command goes out
+        self.assertEqual(self.game.command(), server.REST_COMMAND)      # and the robot keeps lying down
+
+    async def test_walking_stands_the_robot_up_and_locks_bite(self):
+        # hard mode: a leg slider that moves stands the robot up; the same values again do not
+        self.game.resting = self.game.camouflaged = True
+        self.game.colour = [255, 0, 0]
+        front = await self.join("front")
+        leg = server.ROLES["front"][0]
+        await front.send_str(json.dumps({"type": "leg", "leg": leg, **self.game.legs[leg]}))
+        status = await self.latest_status(front)
+        self.assertTrue(status["bite"]["resting"])
+        self.assertEqual(self.game.command(), server.REST_COMMAND)
+        await front.send_str(json.dumps({"type": "leg", "leg": leg, "swing": 0.5, "lift": 0.0}))
+        status = await self.latest_status(front)
+        self.assertFalse(status["bite"]["resting"])
+        self.assertTrue(self.game.command().startswith("i "))
+        self.assertFalse(status["camouflage"]["done"])  # BITE locked until the next RECOGNIZE...
+        self.assertIsNone(status["colour"])             # ...and the LEDs turn off
+        self.assertIn("v off", self.game.pending)
+        # easy mode: the walk stick on "stop" keeps resting, walking or turning stands up
+        self.game.split, self.game.resting = "easy", True
+        walk, turn = await self.join("walk"), await self.join("turn")
+        await walk.send_str(json.dumps({"type": "walk", "gait": "stop"}))
+        await self.latest_status(walk)
+        self.assertEqual(self.game.command(), server.REST_COMMAND)
+        await walk.send_str(json.dumps({"type": "walk", "gait": "walk"}))
+        await self.latest_status(walk)
+        self.assertEqual(self.game.command(), server.EASY_WALK["walk"])
+        self.game.resting = True
+        await turn.send_str(json.dumps({"type": "turn", "dir": "left"}))
+        await self.latest_status(turn)
+        self.assertEqual(self.game.command(), server.EASY_TURN["left"])
 
     async def test_partner_tapping_shortly_after_also_counts(self):
         self.game.camouflaged = True
@@ -523,6 +588,47 @@ class BleSendTest(unittest.IsolatedAsyncioTestCase):
         await robot.send("i 8 -100 9 -100 10 100 11 100 12 100 13 100 14 100 15 100")
         self.assertTrue(all(len(p) + 1 <= 20 for p in robot.sent), robot.sent)
         self.assertEqual(len(robot.last_angles), 8)
+
+
+class IdleRestTest(unittest.TestCase):
+    def test_nobody_walks_for_a_while_then_rest_until_someone_walks(self):
+        game = server.Game()
+        game.idle_check(100.0)  # the count starts
+        game.idle_check(100.0 + server.IDLE_REST_S - 0.1)
+        self.assertTrue(game.command().startswith("i "))
+        game.idle_check(100.0 + server.IDLE_REST_S)
+        self.assertEqual(game.command(), server.REST_COMMAND)  # nobody walked: lie down
+        game.touch(moving=True)                               # a leg slider moves
+        self.assertTrue(game.command().startswith("i "))
+        game.idle_check(200.0)                                # the count starts again from here
+        self.assertTrue(game.command().startswith("i "))
+
+    def test_easy_mode_walking_is_not_idle(self):
+        game = server.Game()
+        game.split = "easy"
+        game.drive["walk"] = "walk"  # the walk stick is held: the robot walks by itself
+        game.idle_check(100.0)
+        game.idle_check(100.0 + 3 * server.IDLE_REST_S)
+        self.assertEqual(game.command(), server.EASY_WALK["walk"])
+        game.drive["walk"] = "stop"
+        game.touch(moving=False)  # stick back on stop: the count starts now
+        game.idle_check(200.0)
+        game.idle_check(200.0 + server.IDLE_REST_S)
+        self.assertEqual(game.command(), server.REST_COMMAND)
+
+
+class TongueInTest(unittest.IsolatedAsyncioTestCase):
+    async def test_tongue_goes_in_when_the_second_player_joins(self):
+        game = server.Game()
+        first, second = object(), object()
+        game.take_seat(first)
+        self.assertNotIn(server.TONGUE_IN, game.pending)  # one player: not yet
+        game.take_seat(first)                             # pressing START again changes nothing
+        self.assertNotIn(server.TONGUE_IN, game.pending)
+        game.take_seat(second)
+        self.assertEqual(game.pending, [server.TONGUE_IN])  # both players: tongue in, once
+        game.take_seat(second)
+        self.assertEqual(game.pending, [server.TONGUE_IN])
 
 
 if __name__ == "__main__":

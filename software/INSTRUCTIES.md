@@ -1,19 +1,11 @@
 # Instructies: de hond besturen met twee telefoons
 
-Twee mensen sturen samen één Bittle. Elke speler bestuurt twee poten vanaf zijn eigen telefoon. Een laptop zit daartussen: daarop draait een kleine server die de webpagina voor de telefoons toont en de poten van de robot (of van de 3D-hond in Bittle Studio) aanstuurt.
-
 ```
 telefoon 1 ──┐   wifi/hotspot   ┌── laptop: server.py ── USB / Bluetooth ──> Bittle
 telefoon 2 ──┘                  └──                    ── of ──> Bittle Studio (3D-simulatie)
 ```
 
-Alles staat in `software/`:
-- `two-player-controller/`: de server en de telefoonpagina
-- `bittle-studio/`: Bittle Studio (3D-simulatie), met de knoppen **Follow** en **Fullscreen**
-
----
-
-## Eenmalig installeren
+## Opstarten
 
 1. Installeer **Python 3.11 of 3.12** via <https://www.python.org/downloads/>. Vink **"Add python.exe to PATH"** aan.
 2. Open in Verkenner de map `software\two-player-controller`. Klik in de adresbalk, typ `cmd` en druk op Enter. Er opent een zwart venster dat al in die map staat.
@@ -22,7 +14,9 @@ Alles staat in `software/`:
    pip install -r requirements.txt
    ```
    Werkt `pip` niet? Typ dan `py -m pip install -r requirements.txt`.
-4. Ga je met Bittle Studio werken? Dubbelklik dan één keer op `software\bittle-studio\launchers\windows\Setup`.
+
+
+4. Om met de hond te verbinden: python server.py --ble --camera http://*IP-adress* 
 
 ---
 

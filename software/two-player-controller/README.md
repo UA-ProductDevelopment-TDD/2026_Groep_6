@@ -101,6 +101,8 @@ phone: RECOGNIZE ─────────────────────
 phone: BITE (both players) ────────────────────> server.py ──"y flick"──> Bittle tongue servo
 ```
 
+When RECOGNIZE takes a colour, the Bittle first lies down (`krest`), then its LEDs take the colour. BITE only works while it rests. As soon as a player touches their controls again (easy mode: the walk stick on walk or trot, or the turn stick; hard mode: a leg slider that moves), it stands up and walks. BITE then locks and the LEDs turn off until the next RECOGNIZE. The colour waits `REST_S` after `krest`, because the Bittle misses commands while it lies down.
+
 1. Switch on the XIAO ESP32-S3 camera (CameraWebServer with a fixed IP, see `hardware/xiao-camera-webserver`). The server has the camera built in, but only uses it when both players press RECOGNIZE: then it fetches ONE photo from `http://<hotspot network>.211/capture` (e.g. `192.168.236.211`) and measures the colour in the middle, the same way as `webcam_to_leds.py` (code in `esp32_camera.py`). In between, it takes no photos, so the camera stays cool. At start-up it takes one test photo and prints `Camera connected` when it finds the camera.
    - Camera at another address: `python server.py --ble --camera http://192.168.236.150`
    - The laptop webcam instead: `python server.py --ble --no-camera`, and next to it `python software/chameleon-photo/webcam_to_leds.py --server` (it sends the colour to `POST /api/colour`).
@@ -130,6 +132,8 @@ All the numbers are at the top of `server.py`:
 | `START_COMMANDS` | Sent once at the start. `gb` turns off gyro balancing |
 | `NATURAL`, `EXTRA_LIFT` | Knee curves and lift for `--legs natural` (see below) |
 | `TONGUE_COMMAND`, `TONGUE_S` | What BITE sends to the tongue servo (default `y flick`; the angles are in the firmware) and how long the drawn tongue is out |
+| `REST_COMMAND`, `REST_S` | The posture the Bittle takes after RECOGNIZE, while BITE works (default `krest`), and how long it gets to lie down before the LEDs change |
+| `IDLE_REST_S` | Nobody walks this long: the Bittle lies down (`krest`) so the servos don't give way, and gets up when a player walks again |
 | `BITE_EXTRA_COMMANDS` | Sent when BITE starts (default a beep, `[]` for silence) |
 | `BITE_WINDOW_S`, `BITE_COOLDOWN_S` | How close together the two presses must be, and the rest time after a sweep |
 | `CAMERA_TIMEOUT_S` | A camera colour older than this counts as "no camera" |

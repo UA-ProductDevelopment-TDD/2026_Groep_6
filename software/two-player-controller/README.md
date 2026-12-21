@@ -98,8 +98,10 @@ The chameleon first has to blend in, and only then can it strike with its tongue
 ESP32 camera ──/capture (photo)──> server.py   (measures and keeps the newest camera colour)
 phone: RECOGNIZE ──────────────────────────────> server.py ──"v r g b"──> Bittle LEDs
                                                      └──────────────────> phones: chameleon takes the colour, BITE unlocks
-phone: BITE (both players) ────────────────────> server.py ──"y flick"──> Bittle tongue servo
+phone: BITE (both players) ────────────────────> server.py ──"ksit", then "y flick"──> Bittle sits, tongue servo
 ```
+
+On BITE the Bittle first takes a seat (`ksit`), and the tongue only comes out once it sits (after `SIT_S`). It keeps sitting until a player starts walking again: in easy mode the walk stick (walk or trot) or the turn stick, in hard mode a leg slider that moves. Then it stands up by itself.
 
 1. Switch on the XIAO ESP32-S3 camera (CameraWebServer with a fixed IP, see `hardware/xiao-camera-webserver`). The server has the camera built in, but only uses it when both players press RECOGNIZE: then it fetches ONE photo from `http://<hotspot network>.211/capture` (e.g. `192.168.236.211`) and measures the colour in the middle, the same way as `webcam_to_leds.py` (code in `esp32_camera.py`). In between, it takes no photos, so the camera stays cool. At start-up it takes one test photo and prints `Camera connected` when it finds the camera.
    - Camera at another address: `python server.py --ble --camera http://192.168.236.150`
@@ -130,6 +132,7 @@ All the numbers are at the top of `server.py`:
 | `START_COMMANDS` | Sent once at the start. `gb` turns off gyro balancing |
 | `NATURAL`, `EXTRA_LIFT` | Knee curves and lift for `--legs natural` (see below) |
 | `TONGUE_COMMAND`, `TONGUE_S` | What BITE sends to the tongue servo (default `y flick`; the angles are in the firmware) and how long the drawn tongue is out |
+| `SIT_COMMAND`, `SIT_S` | The posture the Bittle takes before the tongue (default `ksit`) and how long it gets to sit down first |
 | `BITE_EXTRA_COMMANDS` | Sent when BITE starts (default a beep, `[]` for silence) |
 | `BITE_WINDOW_S`, `BITE_COOLDOWN_S` | How close together the two presses must be, and the rest time after a sweep |
 | `CAMERA_TIMEOUT_S` | A camera colour older than this counts as "no camera" |

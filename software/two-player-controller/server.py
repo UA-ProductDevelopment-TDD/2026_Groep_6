@@ -77,10 +77,11 @@ BITE_COOLDOWN_S = 1.0  # rest time after the tongue before BITE works again
 
 # Hunting: when RECOGNIZE takes a colour, the chameleon lies down first (REST_COMMAND, the Bittle's own "rest"
 # posture), then its LEDs take the colour. BITE only works while it rests. As soon as a player touches their
-# controls again (easy: the walk or turn stick, hard: a leg slider), it stands up and walks; BITE locks until the
-# next RECOGNIZE, and the LEDs keep their colour. The tongue servo is not part of any posture (the firmware skips
+# controls again (easy: the walk or turn stick, hard: a leg slider), it stands up and walks; BITE locks and the
+# LEDs turn off until the next RECOGNIZE. The tongue servo is not part of any posture (the firmware skips
 # it, see src/chameleonTongue.h).
 REST_COMMAND = "krest"
+REST_S = 1.5  # time to lie down before the LED colour is sent (a command sent during the move gets lost)
 # Chameleon colour. RECOGNIZE only works when BOTH players of a pair press it (each on their own
 # phone, within RECOGNIZE_WINDOW_S of each other). Then the ESP32 camera (esp32_camera.py, built in) takes ONE
 # photo and the chameleon takes the colour in the middle of it. The camera takes no photos in between, so it
@@ -371,11 +372,11 @@ class Game:
 
     def stand_up(self):
         """A player touches their controls: the robot gets up and walks again (command() gives the normal stance or
-        gait). BITE locks until the next RECOGNIZE; the LEDs keep their colour."""
+        gait). BITE locks and the LEDs turn off until the next RECOGNIZE."""
         if self.resting:
             self.resting = False
             self.camouflaged = False
-            self.changed.set()
+            self.set_colour(None)
 
     async def _tongue(self, on_change):
         await asyncio.sleep(TONGUE_S)
@@ -658,6 +659,7 @@ async def robot_loop(game, robot):
         if game.resting and last != REST_COMMAND:  # RECOGNIZE: lie down first, then the LEDs (in pending) change
             await robot.send(REST_COMMAND)
             last = REST_COMMAND
+            await asyncio.sleep(REST_S)  # the robot misses commands while it lies down: wait before the colour
         while game.pending:
             await robot.send(game.pending.pop(0))
         cmd = game.command()

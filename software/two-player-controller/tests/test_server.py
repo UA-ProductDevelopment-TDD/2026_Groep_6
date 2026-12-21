@@ -167,6 +167,7 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
                 self.sent.append(text)
 
         robot = FakeRobot()
+        self.enterContext(mock.patch.object(server, "REST_S", 0.1))
         loop_task = asyncio.create_task(server.robot_loop(self.game, robot))
         await asyncio.sleep(0.5)  # start commands and the starting stance
         self.game.camera_colour([255, 0, 0])
@@ -193,8 +194,9 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
         status = await self.latest_status(front)
         self.assertFalse(status["bite"]["resting"])
         self.assertTrue(self.game.command().startswith("i "))
-        self.assertFalse(status["camouflage"]["done"])   # BITE locked until the next RECOGNIZE...
-        self.assertEqual(status["colour"], [255, 0, 0])  # ...but the LEDs keep their colour
+        self.assertFalse(status["camouflage"]["done"])  # BITE locked until the next RECOGNIZE...
+        self.assertIsNone(status["colour"])             # ...and the LEDs turn off
+        self.assertIn("v off", self.game.pending)
         # easy mode: the walk stick on "stop" keeps resting, walking or turning stands up
         self.game.split, self.game.resting = "easy", True
         walk, turn = await self.join("walk"), await self.join("turn")

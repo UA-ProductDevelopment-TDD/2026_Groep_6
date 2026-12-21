@@ -155,6 +155,7 @@ class PageAndServerTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(self.game.press_bite(object(), "front", True, self._noop))
             await asyncio.sleep(0.3)
             self.assertFalse(self.game.biting)
+            self.assertEqual(self.game.pending[-1], server.TONGUE_IN)  # afterwards the tongue is sent back in
 
     async def test_recognize_rests_first_then_the_leds_change(self):
         class FakeRobot:
@@ -587,6 +588,33 @@ class BleSendTest(unittest.IsolatedAsyncioTestCase):
         await robot.send("i 8 -100 9 -100 10 100 11 100 12 100 13 100 14 100 15 100")
         self.assertTrue(all(len(p) + 1 <= 20 for p in robot.sent), robot.sent)
         self.assertEqual(len(robot.last_angles), 8)
+
+
+class IdleRestTest(unittest.TestCase):
+    def test_nobody_walks_for_a_while_then_rest_until_someone_walks(self):
+        game = server.Game()
+        game.idle_check(100.0)  # the count starts
+        game.idle_check(100.0 + server.IDLE_REST_S - 0.1)
+        self.assertTrue(game.command().startswith("i "))
+        game.idle_check(100.0 + server.IDLE_REST_S)
+        self.assertEqual(game.command(), server.REST_COMMAND)  # nobody walked: lie down
+        game.touch(moving=True)                               # a leg slider moves
+        self.assertTrue(game.command().startswith("i "))
+        game.idle_check(200.0)                                # the count starts again from here
+        self.assertTrue(game.command().startswith("i "))
+
+    def test_easy_mode_walking_is_not_idle(self):
+        game = server.Game()
+        game.split = "easy"
+        game.drive["walk"] = "walk"  # the walk stick is held: the robot walks by itself
+        game.idle_check(100.0)
+        game.idle_check(100.0 + 3 * server.IDLE_REST_S)
+        self.assertEqual(game.command(), server.EASY_WALK["walk"])
+        game.drive["walk"] = "stop"
+        game.touch(moving=False)  # stick back on stop: the count starts now
+        game.idle_check(200.0)
+        game.idle_check(200.0 + server.IDLE_REST_S)
+        self.assertEqual(game.command(), server.REST_COMMAND)
 
 
 class TongueInTest(unittest.IsolatedAsyncioTestCase):

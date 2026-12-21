@@ -82,6 +82,8 @@ BITE_COOLDOWN_S = 1.0  # rest time after the tongue before BITE works again
 # it, see src/chameleonTongue.h).
 REST_COMMAND = "krest"
 REST_S = 1.5  # time to lie down before the LED colour is sent (a command sent during the move gets lost)
+IDLE_REST_S = 5.0  # nobody walks for this long: the robot lies down too (REST_COMMAND), so the servos don't give
+                   # way under its weight; it gets up again as soon as a player walks
 # Chameleon colour. RECOGNIZE only works when BOTH players of a pair press it (each on their own
 # phone, within RECOGNIZE_WINDOW_S of each other). Then the ESP32 camera (esp32_camera.py, built in) takes ONE
 # photo and the chameleon takes the colour in the middle of it. The camera takes no photos in between, so it
@@ -213,6 +215,8 @@ class Game:
         self.biting = False  # the tongue is out
         self.bite_ready_at = 0.0
         self.resting = False  # the robot lies down (REST_COMMAND) after RECOGNIZE, until a player walks again
+        self.idle = False     # the robot lies down because nobody walked for IDLE_REST_S
+        self.last_active = None  # loop time a player last used their controls (None = now, see idle_check)
         self.colour = None      # chameleon LED colour as [r, g, b] (0-255), None = off
         self.seen = None        # the colour the camera sees right now
         self.seen_at = -99.0    # when the camera last sent it
@@ -373,20 +377,43 @@ class Game:
     def stand_up(self):
         """A player touches their controls: the robot gets up and walks again (command() gives the normal stance or
         gait). BITE locks and the LEDs turn off until the next RECOGNIZE."""
+        self.idle = False
         if self.resting:
             self.resting = False
             self.camouflaged = False
             self.set_colour(None)
+        self.changed.set()
+
+    def touch(self, moving):
+        """A player used their controls. moving: they walk or turn (the robot gets up); False: e.g. the walk stick
+        back on stop (only restarts the IDLE_REST_S count)."""
+        self.last_active = None  # idle_check counts from now
+        if moving:
+            self.stand_up()
+
+    def idle_check(self, now):
+        """Nobody walked for IDLE_REST_S: the robot lies down, so the servos don't have to hold it up."""
+        if self.last_active is None:
+            self.last_active = now
+        walking = self.split == "easy" and (self.drive["walk"] != "stop" or self.drive["turn"])
+        if walking:
+            self.last_active = now
+        elif not self.idle and now - self.last_active >= IDLE_REST_S:
+            self.idle = True
+            print("Nobody walks: resting")
+            self.changed.set()
 
     async def _tongue(self, on_change):
         await asyncio.sleep(TONGUE_S)
+        self.pending.append(TONGUE_IN)  # back in, also if the flick's own "in" got lost
+        self.changed.set()
         self.biting = False
         await on_change()
         await asyncio.sleep(BITE_COOLDOWN_S)
         await on_change()  # so the BITE button lights up again
 
     def command(self):
-        if self.resting:  # lying down after RECOGNIZE, until a player walks again
+        if self.resting or self.idle:  # lying down after RECOGNIZE or when nobody walks, until a player walks again
             return REST_COMMAND
         if self.split == "easy":  # the robot walks by itself: one gait command
             turn = self.drive["turn"]
@@ -654,7 +681,11 @@ async def robot_loop(game, robot):
     game.changed.set()  # send the starting stance right away
     while True:
         if not glide.moving():  # nothing gliding: sleep until a phone changes something
-            await game.changed.wait()
+            try:  # wake up now and then anyway, to notice when nobody walks (IDLE_REST_S)
+                await asyncio.wait_for(game.changed.wait(), timeout=0.5)
+            except asyncio.TimeoutError:
+                pass
+        game.idle_check(asyncio.get_running_loop().time())
         game.changed.clear()
         if game.resting and last != REST_COMMAND:  # RECOGNIZE: lie down first, then the LEDs (in pending) change
             await robot.send(REST_COMMAND)
@@ -762,7 +793,7 @@ async def websocket(request):
                     leg = {"swing": clamp(float(data.get("swing", 0)), -1, 1),
                            "lift": clamp(float(data.get("lift", 0)), 0, 1)}
                     if leg != game.legs[name]:
-                        game.stand_up()  # a leg moves: the player walks again
+                        game.touch(moving=True)  # a leg moves: the player walks again
                     game.legs[name].update(leg)
                     game.changed.set()
             elif data.get("type") == "bite" and role:
@@ -784,14 +815,12 @@ async def websocket(request):
             elif data.get("type") == "walk" and role == "walk":  # easy mode: the walk stick
                 if data.get("gait") in EASY_WALK:
                     game.drive["walk"] = data["gait"]
-                    if data["gait"] != "stop":
-                        game.stand_up()
+                    game.touch(moving=data["gait"] != "stop")
                     game.changed.set()
             elif data.get("type") == "turn" and role == "turn":  # easy mode: the turn stick (None = straight)
                 if data.get("dir") in (None, *EASY_TURN):
                     game.drive["turn"] = data.get("dir")
-                    if data.get("dir"):
-                        game.stand_up()
+                    game.touch(moving=bool(data.get("dir")))
                     game.changed.set()
             elif data.get("type") == "mode" and ws in game.seats:  # the EASY / HARD toggle
                 game.set_mode(data.get("mode"))

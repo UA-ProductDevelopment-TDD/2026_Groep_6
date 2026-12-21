@@ -133,6 +133,7 @@ All the numbers are at the top of `server.py`:
 | `NATURAL`, `EXTRA_LIFT` | Knee curves and lift for `--legs natural` (see below) |
 | `TONGUE_COMMAND`, `TONGUE_S` | What BITE sends to the tongue servo (default `y flick`; the angles are in the firmware) and how long the drawn tongue is out |
 | `REST_COMMAND`, `REST_S` | The posture the Bittle takes after RECOGNIZE, while BITE works (default `krest`), and how long it gets to lie down before the LEDs change |
+| `IDLE_REST_S` | Nobody walks this long: the Bittle lies down (`krest`) so the servos don't give way, and gets up when a player walks again |
 | `BITE_EXTRA_COMMANDS` | Sent when BITE starts (default a beep, `[]` for silence) |
 | `BITE_WINDOW_S`, `BITE_COOLDOWN_S` | How close together the two presses must be, and the rest time after a sweep |
 | `CAMERA_TIMEOUT_S` | A camera colour older than this counts as "no camera" |

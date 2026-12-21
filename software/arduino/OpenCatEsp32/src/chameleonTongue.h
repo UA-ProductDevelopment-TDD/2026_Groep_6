@@ -21,7 +21,7 @@
 // The tongue joint is separate from the rest of the robot: calibratedPWM() in motion.h skips it, so skills (ksit, kup,
 // walking), postures, gyro balancing and "i"/"m" commands never move it, and shutServos() ("d", rest) leaves it on.
 // Only the "y" command moves it. At start-up the tongue only goes to "in" after a "y" command; the two-player
-// server sends "y in" when it connects.
+// server sends "y in" once both players have pressed START.
 
 #ifndef TONGUE_JOINT
 #define TONGUE_JOINT 2  // OpenCat joint index of the tongue servo

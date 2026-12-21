@@ -574,18 +574,18 @@ class BleSendTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(robot.last_angles), 8)
 
 
-class StartCommandsTest(unittest.IsolatedAsyncioTestCase):
-    async def test_tongue_goes_in_at_the_start(self):
-        sent = []
-
-        class FakeRobot:
-            async def send(self, text):
-                sent.append(text)
-
-        with mock.patch.object(asyncio, "sleep", mock.AsyncMock()):
-            await server.send_start_commands(FakeRobot())
-        self.assertEqual(sent.count("y in"), 1)  # once...
-        self.assertEqual(sent[-1], "y in")       # ...after the other start commands, when the Bittle is ready
+class TongueInTest(unittest.IsolatedAsyncioTestCase):
+    async def test_tongue_goes_in_when_the_second_player_joins(self):
+        game = server.Game()
+        first, second = object(), object()
+        game.take_seat(first)
+        self.assertNotIn(server.TONGUE_IN, game.pending)  # one player: not yet
+        game.take_seat(first)                             # pressing START again changes nothing
+        self.assertNotIn(server.TONGUE_IN, game.pending)
+        game.take_seat(second)
+        self.assertEqual(game.pending, [server.TONGUE_IN])  # both players: tongue in, once
+        game.take_seat(second)
+        self.assertEqual(game.pending, [server.TONGUE_IN])
 
 
 if __name__ == "__main__":

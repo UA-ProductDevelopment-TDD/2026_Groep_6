@@ -59,7 +59,7 @@ MOVE_S = 0.4            # seconds a joint takes to glide from its old angle to a
 MOVE_EASE = True        # True: start and stop softly (smoothstep), False: constant speed (plain lerp)
 TONGUE_IN = "y in"  # tongue to its "in" position (not biting), see src/chameleonTongue.h
 START_COMMANDS = ["gb"]  # gyro balancing off, so the robot doesn't fight the players
-TONGUE_IN_DELAY_S = 3.0  # once the Bittle is connected, wait this long (until it is ready), then send TONGUE_IN once
+# TONGUE_IN is sent when the second player presses START (take_seat): by then the Bittle is surely ready
 PARTNER = {"left": "right", "right": "left", "front": "back", "back": "front", "diag1": "diag2", "diag2": "diag1",
            "walk": "turn", "turn": "walk"}
 
@@ -240,6 +240,9 @@ class Game:
         if not free:
             return None
         self.seats[ws] = wish if wish in free else free[0]  # a phone that reconnects gets its number back
+        if len(self.seats) == 2:  # both players are here: tongue in before they play
+            self.pending.append(TONGUE_IN)
+            self.changed.set()
         return self.seats[ws]
 
     def leave_seat(self, ws):
@@ -654,20 +657,11 @@ class StudioRobot:
         await asyncio.to_thread(self._call, "/api/command", {"action": "pose", "pose": pose})
 
 
-async def send_start_commands(robot):
-    """START_COMMANDS, then the tongue in, once. Right after connecting the Bittle may still be starting up and
-    ignore commands, so TONGUE_IN waits TONGUE_IN_DELAY_S."""
+async def robot_loop(game, robot):
+    await robot.connect()
     for cmd in START_COMMANDS:
         await robot.send(cmd)
         await asyncio.sleep(0.3)
-    await asyncio.sleep(TONGUE_IN_DELAY_S)
-    await robot.send(TONGUE_IN)
-    print("Tongue in")
-
-
-async def robot_loop(game, robot):
-    await robot.connect()
-    await send_start_commands(robot)
     last = None
     glide = Glide(MOVE_S)
     game.changed.set()  # send the starting stance right away

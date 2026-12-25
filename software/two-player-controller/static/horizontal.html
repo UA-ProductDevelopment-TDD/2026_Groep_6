@@ -91,26 +91,36 @@
   .card.on.down { transform:translateY(-1px) scale(.97); }
   /* the two mode cards (EASY / HARD), drawn on the board in the colours of the play screen */
   .mode-card { top:22%; height:62%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6%;
-    color:#fffbe9; font-family:var(--font); font-weight:700; font-size:clamp(10px, 2vw, 20px); line-height:1.2;
-    border-radius:18px; border:3px solid #fbe9c8; background:radial-gradient(ellipse at 50% 30%, #3a7a2a, #163f12 75%);
-    text-shadow:0 2px 3px rgba(0,0,0,.6); }
-  .mode-card b { font-size:2.4em; letter-spacing:.05em; }
-  .mode-card span { opacity:.92; padding:0 6%; text-align:center; }
-  .mode-card.on { box-shadow:0 0 0 4px #fff, 0 0 16px 4px rgba(255,255,255,.85); }
+    color:#fffbe9; font-family:var(--font); font-weight:700; font-size:clamp(12px, 2.6vw, 26px); line-height:1.2;
+    border-radius:18px; border:none; background:radial-gradient(ellipse at 50% 30%, #3a7a2a, #163f12 75%);
+    box-shadow:0 4px 10px rgba(0,0,0,.45); text-shadow:0 2px 3px rgba(0,0,0,.6); }
+  .mode-card b { font-size:2.6em; letter-spacing:.05em; }
+  .mode-card span { opacity:.92; padding:0 3%; text-align:center; font-size:.92em; white-space:nowrap; }
+  .mode-card.on { box-shadow:0 6px 12px rgba(0,0,0,.5); }   /* picked: lifts a little, no glow */
 
   /* 3. play */
   #play { --extra:0px; }
   #play .art { --ratio:598/302; --pw:598; --fw:540; --fh:254; --fx:300; --fy:161; }   /* frame x 30..570, y 34..288 */
   .rail { position:absolute; top:22%; height:68%; width:13%; }
-  .rail[data-slot="0"] { left:8.6%; } .rail[data-slot="1"] { left:79.7%; }
-  #bite { left:24.25%; top:17.88%; width:13.55%; height:26.49%; touch-action:none; }
+  .rail[data-slot="0"] { left:13.4%; width:9.6%; }   /* starts right of the EASY / HARD plates */ .rail[data-slot="1"] { left:79.7%; }
+  /* one top line for BITE, the head, the stopwatch and (in EASY) the walk stick: picture y 59 */
+  /* Left and right of the chameleon the parts stand in the middle of the free space, and that differs per view (data-view:
+     walk / turn = EASY for player 1 / 2, hard). --bx: centre of BITE and its lamps, --clock: how far the stopwatch moves
+     from x 432.5 (picture pixels). */
+  /* --cham: how far the chameleon moves. In EASY everything stands a little to the left, so there is air on the right. */
+  #play { --cham:-18; --bx:23.6%; --clock:-22px; }           /* EASY, player 1 */
+  #play[data-view="turn"] { --clock:23.5px; }                 /* player 2: above the middle of the turn stick, x 456 */
+  #play[data-view="hard"] { --cham:0; --bx:30.2%; --clock:1px; }   /* between the left slider and the feet */
+  #chameleon { transform:translateX(calc(var(--cham) * 1px)); }
+  #clock { transform:translateX(var(--clock)); }
+  #bite { left:calc(var(--bx) - 6.775%); top:18.87%; width:13.55%; height:26.49%; touch-action:none; }
   #bite img { border-radius:50%; clip-path:circle(47.5%); }
   #bite.locked img { filter:grayscale(1) brightness(.8); }
   #bite.cool img { filter:grayscale(.5); }
   #bite.fire img { filter:brightness(1.25) saturate(1.2); }
   /* the word "camouflage" on the chameleon's belly is a button: tap it and the chameleon takes the camera colour.
      It breathes a light ring while the chameleon still has to camouflage, and keeps a calm ring in its colour after. */
-  #camoBtn { left:45.48%; top:51.99%; width:12.54%; height:6.29%;   /* picture x 272..347, y 157..176, around the word */ border-radius:999px; filter:none;
+  #camoBtn { left:calc(45.48% + var(--cham) * .16722%); top:51.99%; width:12.54%; height:6.29%;   /* picture x 272..347, y 157..176, around the word */ border-radius:999px; filter:none;
     box-shadow:0 0 0 1.5px rgba(255,255,255,.35); }
   #camoBtn.ask { animation:camo 1.3s ease-in-out infinite; }
   @keyframes camo { 0%,100% { box-shadow:0 0 0 1.5px rgba(255,255,255,.45), 0 0 4px 1px rgba(244,255,176,.35) }
@@ -124,6 +134,7 @@
     color:#fffbe9; font-family:var(--font); font-weight:700; font-size:14px; text-align:center; max-width:80vw;
     box-shadow:0 3px 8px rgba(0,0,0,.45); opacity:0; transition:opacity .25s; pointer-events:none; }
   #toast.show { opacity:1; }
+  .bar { fill:rgb(82,52,245); stroke:rgb(40,26,150); stroke-width:1.5; }   /* the blue bar of every slider */
   .knob.lifted { filter:drop-shadow(0 0 6px #f4ffb0) drop-shadow(0 0 3px #fff); }
   .foot.lifted { filter:drop-shadow(0 0 5px #fff); }
   .knob.grab { filter:drop-shadow(0 0 5px #fff); }
@@ -132,31 +143,45 @@
   .ghost.show { display:inline; }
   .ghost.up { opacity:.6; filter:drop-shadow(0 0 6px #f4ffb0) drop-shadow(0 0 3px #fff); }
   .ghost.hit { opacity:.85; filter:drop-shadow(0 0 7px #7dff6a) drop-shadow(0 0 3px #fff); }
-  /* EASY / HARD toggle on top of the play screen, over the frame between the leaves */
-  #modeToggle { position:absolute; left:40.5%; top:12.3%; width:19%; height:7.3%; display:flex; padding:0; z-index:2;
-    border-radius:999px; overflow:hidden; border:2px solid #fbe9c8; background:#0d3a0b; touch-action:manipulation;
-    box-shadow:0 2px 5px rgba(0,0,0,.5); font-family:var(--font); font-weight:700; font-size:max(9px, 1.8cqw); }
-  #modeToggle span { flex:1; display:flex; align-items:center; justify-content:center; color:#fffbe9; opacity:.55;
-    transition:background .15s, opacity .15s; }
-  #modeToggle span.on { opacity:1; background:linear-gradient(#e29245, #c06a26 60%, #9c5019); }
+  /* EASY / HARD toggle, part of the orange frame: the frame grows a wide piece on the left (#framePanel in the drawing) with a
+     dark groove, and in it lie two orange plates in the material of the BITE coin and the stopwatch. The mode you play lights
+     up, the other plate lies deeper in the shade. Only the plates are the button (picture x 56..75.5, y 111.5..200.5). They stand that far to the right because the black camera
+     island of an iPhone covers the picture up to x 51 while it shows a timer or music;
+     ::before makes it easier to hit with a thumb. */
+  #modeToggle { position:absolute; left:9.36%; top:36.92%; width:3.26%; height:29.47%; z-index:2; display:flex; flex-direction:column;
+    gap:.3cqw; padding:0; border:0; background:none; touch-action:manipulation; font-family:var(--font); font-weight:700; font-size:max(8px, 1.75cqw); }
+  #modeToggle::before { content:""; position:absolute; inset:-7% 0 -7% -30%; z-index:-1; }   /* not to the right: the left slider is there */
+  /* The words stand up and read from bottom to top. The writing direction is turned half around, so everything with
+     a top and a bottom is given upside down here. */
+  #modeToggle span { flex:1; display:flex; align-items:center; justify-content:center; writing-mode:vertical-rl; transform:rotate(180deg);
+    letter-spacing:.08em; color:#e6b06a; text-shadow:0 1px 1px rgba(50,20,0,.7); transition:color .15s;
+    background:linear-gradient(#8a4811, #9c5417); box-shadow:inset 0 -2px 4px rgba(50,20,0,.65); border-radius:.5cqw .5cqw 1.25cqw 1.25cqw; }
+  #modeToggle span:last-child { border-radius:1.25cqw 1.25cqw .5cqw .5cqw; }
+  #modeToggle span.on { color:#ffe680; background:linear-gradient(to top, #f79a3c, #ee8a2c 55%, #dc761a);
+    box-shadow:inset 0 -1px 1px rgba(255,225,160,.75), inset 0 1px 2px rgba(110,45,0,.55);
+    text-shadow:1px 0 #7a3a04, -1px 0 #7a3a04, 0 1px #7a3a04, 0 -1px #7a3a04, 0 2px 2px rgba(60,25,0,.6); }
+  /* the branch and the leaves of the frame lie over that wide piece */
+  #frameFront { position:absolute; inset:0; width:100%; height:100%; z-index:3; pointer-events:none; }
   /* easy mode: the sticks */
   .easyText { fill:#fffbe9; font-family:var(--font); font-weight:700; font-size:12px; stroke:#0b2109; stroke-width:3;
     paint-order:stroke; opacity:.6; transition:opacity .15s; }
   .easyText.on { fill:#f4ffb0; opacity:1; }
   .stick { position:absolute; touch-action:none; }
-  #walkPad { left:79.7%; top:22%; width:13%; height:68%; }
-  #turnPad { left:68.5%; top:50%; width:27%; height:34%; }
-  #timer { font-family:var(--font); font-weight:700; font-size:20px; fill:#0d504c; text-anchor:middle; }
+  #walkPad { left:79.37%; top:17%; width:13%; height:73%; }
+  #turnPad { left:62.85%; top:50%; width:27%; height:34%; }
+  .label { font-family:var(--font); font-weight:700; font-size:14px; fill:#fff; text-anchor:middle; paint-order:stroke; stroke:rgba(8,28,6,.75); stroke-width:2px; stroke-linejoin:round; }
+  #timer { font-family:var(--font); font-weight:700; font-size:18px; fill:#0d504c; text-anchor:middle; }
   #timer.low { fill:#c62a1c; }
   /* the empty spot inside the frame under TONG.
      Sizes in cqw (1% of the picture's width), so they grow and shrink with the picture. */
   #play .art { container-type:inline-size; }
-  .zone { position:absolute; top:49%; height:36%; display:flex; flex-direction:column; align-items:center;
-    justify-content:flex-start; gap:1.3cqw; font-weight:700; font-size:max(10px, 1.85cqw); line-height:1.2; text-align:center;
+  .zone { position:absolute; top:59.5%; height:26%; display:flex; flex-direction:column; align-items:center;
+    justify-content:flex-start; gap:1.4cqw; font-weight:700; font-size:max(10px, 2.1cqw); line-height:1.2; text-align:center;
     text-shadow:0 1px 2px rgba(0,0,0,.75); }
-  #zoneLeft { left:23.6%; width:14.8%; }      /* picture x 141..230, centred under TONG */
+  #zoneLeft { left:calc(var(--bx) - 7.4%); width:14.8%; display:grid; justify-content:center; justify-items:start; align-content:start; }   /* the two lamps under each other */
+       /* picture x 141..230, centred under TONG */
   .lamp { display:flex; align-items:center; gap:.8cqw; }
-  .lamp i { width:max(9px, 1.7cqw); height:max(9px, 1.7cqw); border-radius:50%; background:rgba(0,0,0,.35);
+  .lamp i { width:max(9px, 1.9cqw); height:max(9px, 1.9cqw); border-radius:50%; background:rgba(0,0,0,.35);
     box-shadow:0 0 0 1px rgba(255,255,255,.45); }
   .lamp.on i { background:#fff; box-shadow:0 0 8px #fff, 0 0 0 1px #fff; }
 
@@ -190,8 +215,6 @@
     <!-- a soft shadow under the wooden waiting sign, like the START button's -->
     <filter id="signShadow" x="-10%" y="-20%" width="120%" height="150%">
       <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#000" flood-opacity=".45"/></filter>
-    <clipPath id="clipKnob" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".47"/></clipPath>
-    <clipPath id="clipBall" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".46"/></clipPath>
   </defs>
 </svg>
 
@@ -265,11 +288,25 @@
   <div class="art zoom">
     <svg id="playArt" viewBox="0 0 598 302">
       <image href="/img/play-bg.png" width="598" height="302"/>
-      <!-- leg names, made from the words in the design ("Left", "Right", "front", "back") -->
-      <g class="label" data-slot="0"><image class="w1" height="28"/><image class="w2" height="28"/></g>
-      <g class="label" data-slot="1"><image class="w1" height="28"/><image class="w2" height="28"/></g>
-      <!-- timer on the stopwatch -->
-      <text id="timer" x="432.5" y="103.5">5:00</text>
+      <!-- the two sliders for the legs (HARD); play-bg.png is only the frame and the green -->
+      <g id="rails"><rect class="bar" x="96" y="93" width="20" height="168" rx="10"/><rect class="bar" x="505.5" y="93" width="20" height="168" rx="10"/></g>
+      <!-- the frame grows a wide piece for the EASY / HARD plates: it starts in the colour of the frame (x 35.5), so there is no seam -->
+      <g id="framePanel">
+        <linearGradient id="panelWood" gradientUnits="userSpaceOnUse" x1="35" y1="0" x2="81" y2="0">
+          <stop offset="0" stop-color="#f58621"/><stop offset=".18" stop-color="#ea7f20"/><stop offset=".8" stop-color="#e88a30"/>
+          <stop offset=".9" stop-color="#ffc06a"/><stop offset="1" stop-color="#b85d12"/></linearGradient>
+        <filter id="panelShadow" x="-40%" y="-10%" width="200%" height="125%"><feGaussianBlur stdDeviation="2.4"/></filter>
+        <path d="M38 94 C44 108 81 98 81 118 V196 C81 215 48 209 42 232 H38 Z" fill="#021" opacity=".6" transform="translate(1.5 3)" filter="url(#panelShadow)"/>
+        <path d="M35.5 94 H40 C44 108 81 98 81 118 V196 C81 215 48 209 42 232 H35.5 Z" fill="url(#panelWood)"/>
+        <path d="M40 94 C44 108 81 98 81 118 V196 C81 215 48 209 42 232" fill="none" stroke="#5a2703" stroke-width="1.3"/>
+        <rect x="54.4" y="109.9" width="22.7" height="92.2" rx="10" fill="#5e2c02" stroke="#ffbe6c" stroke-opacity=".55" stroke-width=".8"/>
+      </g>
+      <!-- leg names above the sliders, one word per line; the top of the letters is on the line y 59 -->
+      <text class="label" data-slot="0"><tspan x="106" y="70"></tspan><tspan x="106" y="84.5"></tspan></text>
+      <text class="label" data-slot="1"><tspan x="515.5" y="70"></tspan><tspan x="515.5" y="84.5"></tspan></text>
+      <!-- the chameleon moves as one piece (#chameleon in the CSS). cham-back.png: the eyes and a soft shadow -->
+      <g id="chameleon">
+      <image href="/img/cham-back.png" x="216" y="46" width="188" height="254"/>
       <!-- the chameleon: tongue, body (takes the camera colour) and the feet in the player colours -->
       <g id="tongue" visibility="hidden"><line class="tl" x1="305" y1="66" x2="305" y2="66" stroke="#ec7d95" stroke-width="5" stroke-linecap="round"/>
         <circle class="tt" cx="305" cy="66" r="7" fill="url(#tip)"/></g>
@@ -278,30 +315,35 @@
       <g id="arms"></g>
       <image id="cham" href="/img/cham.png" x="228" y="50" width="164" height="224"/>
       <g id="feet"></g>
+      </g>
       <!-- walking guide: a ghost knob glides up and down; the player keeps the knob on it -->
-      <image class="ghost" data-slot="0" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
-      <image class="ghost" data-slot="1" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
+      <image class="ghost" data-slot="0" href="/img/knob.png" width="39" height="39"/>
+      <image class="ghost" data-slot="1" href="/img/knob.png" width="39" height="39"/>
       <!-- slider knobs -->
-      <image class="knob" data-slot="0" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
-      <image class="knob" data-slot="1" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
-      <!-- easy mode: the painted leg rails are covered, and each player gets one stick -->
+      <image class="knob" data-slot="0" href="/img/knob.png" width="39" height="39"/>
+      <image class="knob" data-slot="1" href="/img/knob.png" width="39" height="39"/>
+      <!-- the stopwatch with the timer on it -->
+      <g id="clock">
+        <image href="/img/clock.png" x="388.6" y="50.4" width="87.8" height="95.9"/>
+        <text id="timer" x="432.5" y="107.5">5:00</text>
+      </g>
+      <!-- easy mode: each player gets one stick -->
       <g id="easyArt" visibility="hidden">
-        <filter id="coverSoft" x="-30%" y="-10%" width="160%" height="120%"><feGaussianBlur stdDeviation="3"/></filter>
-        <rect class="cover" data-slot="0" x="72" y="70" width="36" height="196" rx="16" fill="rgb(18,58,12)" filter="url(#coverSoft)"/>
-        <rect class="cover" data-slot="1" x="497" y="70" width="36" height="196" rx="16" fill="rgb(18,58,12)" filter="url(#coverSoft)"/>
         <!-- player 1: the walk stick on the right rail. Up = walk, further up = trot; let go = stop -->
         <g id="walkStick">
-          <text class="easyText" data-gait="trot" x="500" y="131" text-anchor="end">TROT</text>
-          <text class="easyText" data-gait="walk" x="500" y="172" text-anchor="end">WALK</text>
-          <text class="easyText" data-gait="stop" x="500" y="234" text-anchor="end">STOP</text>
-          <image class="knob" id="walkKnob" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
+          <!-- the same slider, a little longer: y 59..259 -->
+          <rect class="bar" x="503.5" y="59.75" width="20" height="198.5" rx="10"/>
+          <text class="easyText" data-gait="trot" x="491" y="133" text-anchor="end">TROT</text>
+          <text class="easyText" data-gait="walk" x="491" y="178" text-anchor="end">WALK</text>
+          <text class="easyText" data-gait="stop" x="491" y="234" text-anchor="end">STOP</text>
+          <image class="knob" id="walkKnob" href="/img/knob.png" width="39" height="39"/>
         </g>
         <!-- player 2: the turn stick, a sideways rail. Left = turn left, right = turn right; let go = straight -->
         <g id="turnStick">
-          <rect x="425" y="190" width="130" height="20" rx="10" fill="rgb(82,52,245)" stroke="rgb(40,26,150)" stroke-width="1.5"/>
-          <text class="easyText" data-dir="left" x="430" y="232">◀ LEFT</text>
-          <text class="easyText" data-dir="right" x="550" y="232" text-anchor="end">RIGHT ▶</text>
-          <image class="knob" id="turnKnob" href="/img/knob.png" width="39" height="39" clip-path="url(#clipKnob)"/>
+          <rect class="bar" x="391" y="190" width="130" height="20" rx="10"/>
+          <text class="easyText" data-dir="left" x="396" y="232">◀ LEFT</text>
+          <text class="easyText" data-dir="right" x="516" y="232" text-anchor="end">RIGHT ▶</text>
+          <image class="knob" id="turnKnob" href="/img/knob.png" width="39" height="39"/>
         </g>
       </g>
     </svg>
@@ -311,6 +353,11 @@
     <div class="stick hidden" id="turnPad" aria-label="turn"></div>
     <!-- EASY / HARD: switches the mode for both players -->
     <button id="modeToggle" aria-label="mode"><span data-mode="easy">EASY</span><span data-mode="hard">HARD</span></button>
+    <svg id="frameFront" viewBox="0 0 598 302" aria-hidden="true">
+      <clipPath id="frontParts"><path d="M20 45 L42 49 C38 62 38 75 41 82 L48 104 L41 107.5 C34 98 24 74 21 55 Z"/>
+        <path d="M24 187 C42 194 57 212 57.5 231 C57.5 241 55 247 53.5 253 L30 253 L24 205 Z"/></clipPath>
+      <image href="/img/play-bg.png" width="598" height="302" clip-path="url(#frontParts)"/>
+    </svg>
     <button class="btn" id="bite" aria-label="BITE"><img src="/img/coin.png" alt="">BITE</button>
     <!-- over the word "camouflage" on the chameleon: takes the colour the camera sees -->
     <button class="btn" id="camoBtn">camouflage</button>
@@ -367,8 +414,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').cat
 // ================================================================ positions in the design pictures
 // All numbers are pixels in the cut pictures (static/img/), the same units as the viewBox of each screen.
 const PLAY = {
-  label:  [96, 511],                       // centre x of the leg name above each slider (top y 47)
-  track:  { x:[90.5, 515.5], top:96, bottom:239 },   // where the knob centre can go
+  track:  { x:[106, 515.5], top:113, bottom:239 },   // where the knob centre can go
   feet:   { FL:[251, 126], FR:[365, 126], BL:[247.5, 181.5], BR:[371.5, 181.5] },   // feet at rest
   shoulder: { FL:[273, 150], FR:[346, 150], BL:[273, 198], BR:[346, 198] },       // where each leg leaves the body
   mouth:  [305, 66],                       // the top of the chameleon's snout, where the tongue starts
@@ -376,14 +422,13 @@ const PLAY = {
 // the start chameleon's mouth (it looks to the left): the smile line starts at the front of the snout and runs back
 const START_MOUTH = { front:[190, 114.8], back:[214, 116.6], base:[199, 115.6] };   // base: where the tongue starts, inside
 const ARM_GREEN = [181, 214, 64];          // the green of the legs in the design
-const WORDS = { Left:['w-left', 35], Right:['w-right', 40], front:['w-front', 45], back:['w-back', 39] };   // picture, width
 const LEG_WORDS = { FL:['Left','front'], FR:['Right','front'], BL:['Left','back'], BR:['Right','back'] };
 const NS = 'http://www.w3.org/2000/svg';
 const svgEl = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 
-// the four feet: a ball from the design in the colour of the player who has that leg, with its shadow on the ground
+// the four feet: a ball from the design in the colour of the player who has that leg; lifted, it leaves a shadow on the ground
 for (const name in PLAY.feet) {
-  $('feet').appendChild(svgEl('image', { class:'foot', 'data-leg':name, width:29, height:29, 'clip-path':'url(#clipBall)' }));
+  $('feet').appendChild(svgEl('image', { class:'foot', 'data-leg':name, width:30, height:30 }));
   $('shadows').appendChild(svgEl('ellipse', { 'data-leg':name }));
 }
 // the four legs: a dark outline, the green leg and a light edge, like the legs in the design
@@ -465,7 +510,7 @@ function connect() {
     if (msg.type === 'toast') return toast(msg.text);
     if (msg.type !== 'status') return;
     players = msg.players || {};
-    if (msg.roles) for (const r in msg.roles) ROLES[r] = { legs: msg.roles[r] };
+    if (msg.roles) for (const r in msg.roles) ROLES[r] = { legs: [...msg.roles[r]].sort((a, b) => (a[1] === 'R') - (b[1] === 'R')) };   // a left leg on the left slider, a right leg on the right
     if (msg.bite) {
       if (msg.bite.active && !bite.active) tongueStart = performance.now();   // the tongue just fired: draw it
       bite = msg.bite;
@@ -581,12 +626,8 @@ document.querySelectorAll('.card').forEach(c => c.onclick = () => {
 // ---------------------------------------------------------------- 3. play
 function labelSliders() {
   if (!ROLES[role].legs.length) return;   // easy mode: no leg sliders
-  document.querySelectorAll('#playArt .label').forEach(g => {
-    const [a, b] = LEG_WORDS[ROLES[role].legs[g.dataset.slot]], gap = 5;
-    const wa = WORDS[a][1], wb = WORDS[b][1], x = PLAY.label[g.dataset.slot] - (wa + gap + wb) / 2;
-    const w1 = g.querySelector('.w1'), w2 = g.querySelector('.w2');
-    w1.setAttribute('href', `/img/${WORDS[a][0]}.png`); w1.setAttribute('x', x); w1.setAttribute('y', 46); w1.setAttribute('width', wa);
-    w2.setAttribute('href', `/img/${WORDS[b][0]}.png`); w2.setAttribute('x', x + wa + gap); w2.setAttribute('y', 46); w2.setAttribute('width', wb);
+  document.querySelectorAll('#playArt .label').forEach(l => {
+    LEG_WORDS[ROLES[role].legs[l.dataset.slot]].forEach((word, i) => { l.children[i].textContent = word; });
   });
 }
 // One slider per leg: drag up to swing the leg forward (the foot lifts while it goes up),
@@ -686,24 +727,24 @@ function drawGhosts() {
 // Player 1 has the walk stick on the right rail: push it up to walk (kwkF), further up to trot (ktrF); let go and it
 // springs back and the robot stands (kup). Player 2 has the turn stick, a sideways rail: left turns left (kvtL),
 // right turns right (kvtR); let go and it springs back to the middle. The laptop sends the robot's own gaits.
-// The toggle on top switches both phones between EASY and HARD.
-const WALK = { x:515.5, rest:230, top:96 };          // picture pixels: the stick's rail and resting place
-const TURN = { y:200, mid:490, reach:55 };
+// The toggle on the left switches both phones between EASY and HARD.
+const WALK = { x:513.5, rest:230, top:79 };          // picture pixels: the stick's rail and resting place
+const TURN = { y:200, mid:456, reach:55 };
 let stick = { walk:0, turn:0 }, sentGait = 'stop', sentDir = null;
 const gaitFor = u => u >= 0.7 ? 'trot' : u >= 0.3 ? 'walk' : 'stop';
 const dirFor = v => v <= -0.35 ? 'left' : v >= 0.35 ? 'right' : null;
 function stickReset() { stick = { walk:0, turn:0 }; sentGait = 'stop'; sentDir = null; }
 function renderEasy() {
   const on = easy(), walker = role === 'walk', turner = role === 'turn';
+  $('play').dataset.view = on ? role : 'hard';      // where BITE and the stopwatch stand (CSS)
   $('easyArt').setAttribute('visibility', on ? 'visible' : 'hidden');
+  $('rails').setAttribute('visibility', on ? 'hidden' : 'visible');
   document.querySelectorAll('#playArt .knob[data-slot], #playArt .label').forEach(k => k.style.display = on ? 'none' : '');
   document.querySelectorAll('.rail').forEach(r => r.classList.toggle('hidden', on));
   $('walkPad').classList.toggle('hidden', !(on && walker));
   $('turnPad').classList.toggle('hidden', !(on && turner));
   $('walkStick').setAttribute('visibility', on && walker ? 'visible' : 'hidden');
   $('turnStick').setAttribute('visibility', on && turner ? 'visible' : 'hidden');
-  // the walker keeps the right rail, so only the left one is covered; the turner covers both
-  document.querySelector('.cover[data-slot="1"]').setAttribute('visibility', on && turner ? 'visible' : 'hidden');
   document.querySelectorAll('#modeToggle span').forEach(s => s.classList.toggle('on', s.dataset.mode === round.split));
   if (!on) return;
   const drive = round.drive || {};
@@ -801,18 +842,15 @@ const chamPixels = new Promise(resolve => {
     const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
     const g = c.getContext('2d'); g.drawImage(img, 0, 0);
     const data = g.getImageData(0, 0, c.width, c.height), d = data.data;
-    // take out the blue balls of the picture (the page draws its own feet there), and find the usual green of the
-    // skin: the average saturation and lightness of all skin pixels
-    let n = 0, ss = 0, sl = 0;
+    // find the usual green of the
+    // skin: the middle saturation and lightness of the skin without its dark stripes and edges, so the body gets the colour of the legs
+    const ss = [], sl = [], mid = a => a.sort((x, y) => x - y)[a.length >> 1];
     for (let i = 0; i < d.length; i += 4) {
       if (!d[i + 3]) continue;
       const [h, s, l] = rgbToHsl([d[i], d[i + 1], d[i + 2]]);
-      if (h >= 170 && h <= 270 && s >= 0.35) { d[i + 3] = 0; continue; }
-      if (h >= 45 && h <= 150 && s >= 0.2) { n++; ss += s; sl += l; }
+      if (h >= 45 && h <= 150 && s >= 0.2 && l >= 0.4) { ss.push(s); sl.push(l); }
     }
-    g.putImageData(data, 0, 0);
-    $('cham').setAttribute('href', c.toDataURL());
-    resolve({ c, data, body: n ? [ss / n, sl / n] : [0.66, 0.55] });
+    resolve({ c, data, body: sl.length ? [mid(ss), mid(sl)] : [0.66, 0.55] });
   };
   img.src = '/img/cham.png';
 });
@@ -840,7 +878,7 @@ async function showChameleonColour(rgb) {
   const key = rgb ? rgb.join() : null;
   if (key === chamShown) return;
   chamShown = key;
-  const href = rgb ? await tintChameleon(rgb) : (await chamPixels).c.toDataURL();
+  const href = rgb ? await tintChameleon(rgb) : '/img/cham.png';
   if (chamShown === key) $('cham').setAttribute('href', href);
 }
 
@@ -895,11 +933,11 @@ function drawFeet() {
     g.querySelectorAll('path').forEach(p => p.setAttribute('d', d));
     g.querySelector('.in').setAttribute('stroke', col.in);
     g.querySelector('.out').setAttribute('stroke', col.out);
-    // the shadow stays on the ground; a lifted foot rises above it
+    // only a lifted foot has a shadow: it stays on the ground. On the floor the ball is clean, without a dark edge
     const sh = $('shadows').querySelector(`[data-leg="${name}"]`), up = shown.lift;
     sh.setAttribute('cx', (fx + 2 + 4 * up).toFixed(1)); sh.setAttribute('cy', (fy + 4 + 6 * up).toFixed(1));
     sh.setAttribute('rx', (14 - 3 * up).toFixed(1)); sh.setAttribute('ry', (9 - 2 * up).toFixed(1));
-    sh.setAttribute('opacity', (0.45 - 0.2 * up).toFixed(2));
+    sh.setAttribute('opacity', (0.25 * up).toFixed(2));
     // the foot: a ball from the design in the colour of the player who has that leg
     const f = $('feet').querySelector(`[data-leg="${name}"]`);
     const who = first && first.legs.includes(name) ? 1 : 2, r = 15 * (1 + up * 0.3);

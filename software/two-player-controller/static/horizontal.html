@@ -102,15 +102,15 @@
   #play { --extra:0px; }
   #play .art { --ratio:598/302; --pw:598; --fw:540; --fh:254; --fx:300; --fy:161; }   /* frame x 30..570, y 34..288 */
   .rail { position:absolute; top:22%; height:68%; width:13%; }
-  .rail[data-slot="0"] { left:8.6%; } .rail[data-slot="1"] { left:79.7%; }
+  .rail[data-slot="0"] { left:13.4%; width:9.6%; }   /* starts right of the EASY / HARD plates */ .rail[data-slot="1"] { left:79.7%; }
   /* one top line for BITE, the head, the stopwatch and (in EASY) the walk stick: picture y 59 */
   /* Left and right of the chameleon the parts stand in the middle of the free space, and that differs per view (data-view:
      walk / turn = EASY for player 1 / 2, hard). --bx: centre of BITE and its lamps, --clock: how far the stopwatch moves
      from x 432.5 (picture pixels). */
   /* --cham: how far the chameleon moves. In EASY everything stands a little to the left, so there is air on the right. */
-  #play { --cham:-18; --bx:21.74%; --clock:-22px; }           /* EASY, player 1 */
+  #play { --cham:-18; --bx:23.6%; --clock:-22px; }           /* EASY, player 1 */
   #play[data-view="turn"] { --clock:23.5px; }                 /* player 2: above the middle of the turn stick, x 456 */
-  #play[data-view="hard"] { --cham:0; --bx:28.7%; --clock:1px; }   /* between the left slider and the feet */
+  #play[data-view="hard"] { --cham:0; --bx:30.2%; --clock:1px; }   /* between the left slider and the feet */
   #chameleon { transform:translateX(calc(var(--cham) * 1px)); }
   #clock { transform:translateX(var(--clock)); }
   #bite { left:calc(var(--bx) - 6.775%); top:18.87%; width:13.55%; height:26.49%; touch-action:none; }
@@ -145,9 +145,10 @@
   .ghost.hit { opacity:.85; filter:drop-shadow(0 0 7px #7dff6a) drop-shadow(0 0 3px #fff); }
   /* EASY / HARD toggle, part of the orange frame: the frame grows a wide piece on the left (#framePanel in the drawing) with a
      dark groove, and in it lie two orange plates in the material of the BITE coin and the stopwatch. The mode you play lights
-     up, the other plate lies deeper in the shade. Only the plates are the button (picture x 40..59.5, y 111.5..200.5);
+     up, the other plate lies deeper in the shade. Only the plates are the button (picture x 56..75.5, y 111.5..200.5). They stand that far to the right because the black camera
+     island of an iPhone covers the picture up to x 51 while it shows a timer or music;
      ::before makes it easier to hit with a thumb. */
-  #modeToggle { position:absolute; left:6.69%; top:36.92%; width:3.26%; height:29.47%; z-index:2; display:flex; flex-direction:column;
+  #modeToggle { position:absolute; left:9.36%; top:36.92%; width:3.26%; height:29.47%; z-index:2; display:flex; flex-direction:column;
     gap:.3cqw; padding:0; border:0; background:none; touch-action:manipulation; font-family:var(--font); font-weight:700; font-size:max(8px, 1.75cqw); }
   #modeToggle::before { content:""; position:absolute; inset:-7% 0 -7% -30%; z-index:-1; }   /* not to the right: the left slider is there */
   /* The words stand up and read from bottom to top. The writing direction is turned half around, so everything with
@@ -288,20 +289,20 @@
     <svg id="playArt" viewBox="0 0 598 302">
       <image href="/img/play-bg.png" width="598" height="302"/>
       <!-- the two sliders for the legs (HARD); play-bg.png is only the frame and the green -->
-      <g id="rails"><rect class="bar" x="80.5" y="93" width="20" height="168" rx="10"/><rect class="bar" x="505.5" y="93" width="20" height="168" rx="10"/></g>
+      <g id="rails"><rect class="bar" x="96" y="93" width="20" height="168" rx="10"/><rect class="bar" x="505.5" y="93" width="20" height="168" rx="10"/></g>
       <!-- the frame grows a wide piece for the EASY / HARD plates: it starts in the colour of the frame (x 35.5), so there is no seam -->
       <g id="framePanel">
-        <linearGradient id="panelWood" gradientUnits="userSpaceOnUse" x1="35" y1="0" x2="65" y2="0">
+        <linearGradient id="panelWood" gradientUnits="userSpaceOnUse" x1="35" y1="0" x2="81" y2="0">
           <stop offset="0" stop-color="#f58621"/><stop offset=".18" stop-color="#ea7f20"/><stop offset=".8" stop-color="#e88a30"/>
           <stop offset=".9" stop-color="#ffc06a"/><stop offset="1" stop-color="#b85d12"/></linearGradient>
         <filter id="panelShadow" x="-40%" y="-10%" width="200%" height="125%"><feGaussianBlur stdDeviation="2.4"/></filter>
-        <path d="M38 94 C42 108 65 99 65 118 V196 C65 214 46 210 42 232 H38 Z" fill="#021" opacity=".6" transform="translate(1.5 3)" filter="url(#panelShadow)"/>
-        <path d="M35.5 94 H40 C42 108 65 99 65 118 V196 C65 214 46 210 42 232 H35.5 Z" fill="url(#panelWood)"/>
-        <path d="M40 94 C42 108 65 99 65 118 V196 C65 214 46 210 42 232" fill="none" stroke="#5a2703" stroke-width="1.3"/>
-        <rect x="38.4" y="109.9" width="22.7" height="92.2" rx="10" fill="#5e2c02" stroke="#ffbe6c" stroke-opacity=".55" stroke-width=".8"/>
+        <path d="M38 94 C44 108 81 98 81 118 V196 C81 215 48 209 42 232 H38 Z" fill="#021" opacity=".6" transform="translate(1.5 3)" filter="url(#panelShadow)"/>
+        <path d="M35.5 94 H40 C44 108 81 98 81 118 V196 C81 215 48 209 42 232 H35.5 Z" fill="url(#panelWood)"/>
+        <path d="M40 94 C44 108 81 98 81 118 V196 C81 215 48 209 42 232" fill="none" stroke="#5a2703" stroke-width="1.3"/>
+        <rect x="54.4" y="109.9" width="22.7" height="92.2" rx="10" fill="#5e2c02" stroke="#ffbe6c" stroke-opacity=".55" stroke-width=".8"/>
       </g>
       <!-- leg names above the sliders, one word per line; the top of the letters is on the line y 59 -->
-      <text class="label" data-slot="0"><tspan x="90.5" y="70"></tspan><tspan x="90.5" y="84.5"></tspan></text>
+      <text class="label" data-slot="0"><tspan x="106" y="70"></tspan><tspan x="106" y="84.5"></tspan></text>
       <text class="label" data-slot="1"><tspan x="515.5" y="70"></tspan><tspan x="515.5" y="84.5"></tspan></text>
       <!-- the chameleon moves as one piece (#chameleon in the CSS). cham-back.png: the eyes and a soft shadow -->
       <g id="chameleon">
@@ -413,7 +414,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').cat
 // ================================================================ positions in the design pictures
 // All numbers are pixels in the cut pictures (static/img/), the same units as the viewBox of each screen.
 const PLAY = {
-  track:  { x:[90.5, 515.5], top:113, bottom:239 },   // where the knob centre can go
+  track:  { x:[106, 515.5], top:113, bottom:239 },   // where the knob centre can go
   feet:   { FL:[251, 126], FR:[365, 126], BL:[247.5, 181.5], BR:[371.5, 181.5] },   // feet at rest
   shoulder: { FL:[273, 150], FR:[346, 150], BL:[273, 198], BR:[346, 198] },       // where each leg leaves the body
   mouth:  [305, 66],                       // the top of the chameleon's snout, where the tongue starts
